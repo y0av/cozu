@@ -94,7 +94,7 @@ const title = `${asset.title}: free ${asset.formats.join(' and ')} ${asset.type 
           <div class="thumbs">
             {asset.previews.map((p, i) => (
               <button type="button" aria-pressed={i === 0 ? 'true' : 'false'} data-shot={i} aria-label={p.alt}>
-                <Image src={fileUrl(asset, p.file)} width={p.width} height={p.height} alt="" widths={[200]} sizes="96px" loading="lazy" decoding="async" />
+                <Image src={fileUrl(asset, p.file)} width={p.width} height={p.height} alt={p.alt} widths={[200]} sizes="96px" loading="lazy" decoding="async" />
               </button>
             ))}
           </div>
