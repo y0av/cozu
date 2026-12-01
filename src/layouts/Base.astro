@@ -68,7 +68,9 @@ if(document.readyState==='complete')setTimeout(load,0);else addEventListener('lo
 {image && <meta property="og:image:height" content="630">}
 {imageAlt && <meta property="og:image:alt" content={imageAlt}>}
 <meta name="twitter:card" content={image ? 'summary_large_image' : 'summary'}>
+<link rel="icon" href="/favicon.ico" sizes="32x32">
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <meta name="theme-color" content="#0a0d14">
 <script is:inline set:html={analytics}></script>
 <meta name="site-kind" content="software">
