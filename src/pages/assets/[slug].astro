@@ -82,12 +82,12 @@ const title = `${asset.title}: free ${asset.formats.join(' and ')} ${asset.type 
     { type: 'application/json', href: `/api/v1/assets/${asset.slug}.json`, title: `${asset.title} (JSON)` },
     { type: 'text/markdown', href: `/assets/${asset.slug}.md`, title: `${asset.title} (Markdown)` },
   ]}>
-  <section class="section section--page" aria-labelledby="asset-h">
-    <div class="wrap grid">
-      <div class="span-7">
+  <section class="section section--page asset-top" aria-labelledby="asset-h">
+    <div class="wrap">
+      <div class="asset-media">
         <div class="viewer" id="viewer">
           <Picture src={mainUrl} width={main.width} height={main.height} alt={main.alt} formats={['avif', 'webp']} fallbackFormat="jpg"
-            widths={[640, 960, 1280, 1600]} sizes="(min-width: 1280px) 740px, calc(100vw - 48px)" loading="eager" fetchpriority="high" />
+            widths={[640, 960, 1280, 1600, 1920, 2560]} sizes="(min-width: 1376px) 1280px, calc(100vw - 48px)" loading="eager" fetchpriority="high" />
           {asset.viewer && <button class="btn btn--secondary viewer__btn" type="button" data-open-3d>View in 3D <span class="muted">{formatBytes(fileOf(asset, asset.viewer).bytes)}</span></button>}
         </div>
         {more.length > 0 && (
@@ -102,7 +102,7 @@ const title = `${asset.title}: free ${asset.formats.join(' and ')} ${asset.type 
         {more.map((p) => (
           <template data-shot-src>
             <Picture src={fileUrl(asset, p.file)} width={p.width} height={p.height} alt={p.alt} formats={['avif', 'webp']} fallbackFormat="jpg"
-              widths={[640, 960, 1280, 1600]} sizes="(min-width: 1280px) 740px, calc(100vw - 48px)" />
+              widths={[640, 960, 1280, 1600, 1920, 2560]} sizes="(min-width: 1376px) 1280px, calc(100vw - 48px)" />
           </template>
         ))}
       </div>
@@ -118,18 +118,20 @@ const title = `${asset.title}: free ${asset.formats.join(' and ')} ${asset.type 
           <div class="viewer3d__stage" aria-busy="true"></div>
         </dialog>
       )}
-      <div class="span-5 asset-facts" data-enter>
-        <nav class="crumbs" aria-label="Breadcrumb"><a href="/">Assets</a><span aria-hidden="true">/</span><a href={`/categories/${asset.category}`}>{categoryName(asset.category)}</a></nav>
-        <h1 id="asset-h">{asset.title}</h1>
-        <p class="t-lead muted">{asset.summary}</p>
-        <div class="btn-row">
-          <a class="btn btn--primary" href={primary.url} rel="nofollow" data-dl download>Download {primary.label.toLowerCase()}</a>
-          <a class="link" href="#downloads">{formatBytes(primary.bytes)} · all files</a>
+      <div class="asset-card" data-enter>
+        <div class="asset-card__main">
+          <nav class="crumbs" aria-label="Breadcrumb"><a href="/">Assets</a><span aria-hidden="true">/</span><a href={`/categories/${asset.category}`}>{categoryName(asset.category)}</a></nav>
+          <h1 id="asset-h">{asset.title}</h1>
+          <p class="t-lead muted">{asset.summary}</p>
+          <div class="btn-row">
+            <a class="btn btn--primary" href={primary.url} rel="nofollow" data-dl download>Download {primary.label.toLowerCase()}</a>
+            <a class="link" href="#downloads">{formatBytes(primary.bytes)} · all files</a>
+          </div>
+          <p class="t-small muted">Free for commercial use. {lic.attributionRequired ? <>Credit required: <a class="link" href="#credit">copy the credit line</a>.</> : 'No credit required.'}</p>
         </div>
-        <dl class="specs">
+        <dl class="specs asset-card__facts">
           {facts.map(([k, v]) => <><dt>{k}</dt><dd>{v}</dd></>)}
         </dl>
-        <p class="t-small muted">Free for commercial use. {lic.attributionRequired ? <>Credit required: <a class="link" href="#credit">copy the credit line</a>.</> : 'No credit required.'}</p>
       </div>
     </div>
   </section>
