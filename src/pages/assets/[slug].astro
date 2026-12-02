@@ -239,7 +239,69 @@ const title = `${asset.title}: free ${asset.formats.join(' and ')} ${asset.type 
       'shadow-intensity': '1', exposure: '1', 'environment-image': 'neutral', 'camera-orbit': `35deg 75deg ${innerWidth > innerHeight ? '84%' : 'auto'}`, 'interaction-prompt': 'none',
     })) mv.setAttribute(k, v!);
     stage.replaceChildren(mv);
-    mv.addEventListener('load', () => stage.removeAttribute('aria-busy'), { once: true });
+    mv.addEventListener('load', () => { stage.removeAttribute('aria-busy'); addActions(mv, dlg.dataset.model!); }, { once: true });
+  }
+
+  // Buttons for the model's animation clips, one per moving part: a toggle plays its clip forward (open) and back
+  // (closed); a loop (a wheel, a fan) starts and stops. Labels and loops come from each animation's extras.cozu,
+  // read from the GLB's JSON chunk (the first bytes of the file); a clip without them is a toggle named as in the file.
+  type Clip = { name: string; label: string; loop: boolean; duration: number };
+  async function readClips(url: string, mv: any): Promise<Clip[]> {
+    const names: string[] = mv.availableAnimations || [];
+    if (!names.length) return [];
+    let anims: any[] = [];
+    try {
+      const head = new DataView(await (await fetch(url, { headers: { Range: 'bytes=0-19' } })).arrayBuffer());
+      const len = head.getUint32(12, true);
+      const res = await fetch(url, { headers: { Range: `bytes=20-${19 + len}` } });
+      const body = await res.arrayBuffer();
+      // a server that ignores Range sends the whole file: the JSON then starts at byte 20
+      const json = new TextDecoder().decode(res.status === 206 ? body : body.slice(20, 20 + len));
+      anims = JSON.parse(json).animations || [];
+    } catch { /* fall back to the names alone */ }
+    return names.map((name) => {
+      const a = anims.find((x) => x.name === name);
+      const c = a?.extras?.cozu || {};
+      return { name, label: c.label || name, loop: !!c.loop, duration: Number(c.duration) || 0 };
+    });
+  }
+  async function addActions(mv: any, url: string) {
+    const clips = await readClips(url, mv);
+    if (!clips.length || !stage) return;
+    const bar = document.createElement('div');
+    bar.className = 'viewer3d__actions';
+    bar.setAttribute('role', 'group');
+    bar.setAttribute('aria-label', 'Move the parts');
+    const state = new Map<string, { open: boolean; t0: number; from: number }>();
+    for (const c of clips) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'chip';
+      b.setAttribute('aria-pressed', 'false');
+      b.innerHTML = `<span class="chip__dot" aria-hidden="true"></span>`;
+      b.append(c.label);
+      if (c.loop) b.dataset.loop = '';
+      b.addEventListener('click', () => {
+        const on = b.getAttribute('aria-pressed') !== 'true';
+        b.setAttribute('aria-pressed', String(on));
+        (window as any).cozuTrack?.('move_part', { asset: dlg?.dataset.asset, part: c.label });
+        if (c.loop) {
+          if (on) mv.appendAnimation(c.name, { repetitions: null, timeScale: 1, fade: 0.25 });
+          else mv.detachAnimation(c.name, { fade: 0.35 });
+          return;
+        }
+        // where the clip is now (0 closed, 1 open), from when and which way it last started
+        const d = (c.duration ||= 1.2);
+        const s = state.get(c.name);
+        const now = performance.now() / 1000;
+        let at = s ? Math.min(1, Math.max(0, s.from + (s.open ? 1 : -1) * (now - s.t0) / d)) : 0;
+        if (!on && at >= 1) at = 0.9999; // model-viewer resets a clip that sits exactly at its end
+        mv.appendAnimation(c.name, { repetitions: 1, timeScale: on ? 1 : -1, time: at * d, fade: false, weight: 1 });
+        state.set(c.name, { open: on, t0: now, from: at });
+      });
+      bar.append(b);
+    }
+    stage.append(bar);
   }
   for (const b of document.querySelectorAll('[data-open-3d]')) b.addEventListener('click', open3d);
   dlg?.querySelector('[data-close-3d]')?.addEventListener('click', () => dlg.close());

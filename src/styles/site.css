@@ -47,6 +47,21 @@ details.more > summary { cursor: pointer; font-weight: 500; padding: var(--s-3) 
 .viewer3d__stage { position: relative; min-height: 0; display: grid; place-items: center; color: var(--muted); background: radial-gradient(120% 90% at 50% 30%, #1b2436, #0a0d14); }
 .viewer3d__stage model-viewer { position: absolute; inset: 0; width: 100%; height: 100%; --poster-color: transparent; }
 html:has(.viewer3d[open]) { overflow: hidden; }
+/* the moving parts: one chip per animation clip along the bottom of the 3D view, scrolling sideways when they overflow */
+.viewer3d__actions { position: absolute; left: 0; right: 0; bottom: 0; z-index: 2; display: flex; gap: var(--s-2); padding: var(--s-3) var(--s-5) max(var(--s-3), env(safe-area-inset-bottom));
+  overflow-x: auto; scrollbar-width: none; justify-content: safe center; border-top: 1px solid var(--line); background: rgb(8 10 16 / .55); }
+.viewer3d__stage:has(.viewer3d__actions) model-viewer { bottom: calc(61px + env(safe-area-inset-bottom)); height: auto; }
+.viewer3d__actions::-webkit-scrollbar { display: none; }
+.chip { flex: none; display: inline-flex; align-items: center; gap: var(--s-2); height: 36px; padding: 0 var(--s-4); border-radius: 999px; cursor: pointer;
+  font: 500 var(--t-small)/1 var(--font-text); color: var(--ink); background: rgb(20 24 34 / .78); border: 1px solid var(--line-strong); backdrop-filter: blur(8px); }
+.chip:hover { border-color: color-mix(in oklab, var(--ink) 40%, transparent); }
+.chip__dot { width: 8px; height: 8px; border-radius: 50%; border: 1.5px solid currentColor; opacity: .7; transition: background-color .2s, opacity .2s; }
+.chip[aria-pressed="true"] { border-color: var(--accent); }
+.chip[aria-pressed="true"] .chip__dot { background: var(--accent); border-color: var(--accent); opacity: 1; }
+.chip[data-loop] .chip__dot { border-radius: 2px; }
+.chip[data-loop][aria-pressed="true"] .chip__dot { animation: chip-spin 1.2s linear infinite; }
+@keyframes chip-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .chip[data-loop][aria-pressed="true"] .chip__dot { animation: none; } }
 @media (max-width: 639px) {
   .viewer3d { width: 100vw; height: 100svh; border: 0; border-radius: 0; }
   .viewer3d__bar { padding-top: max(var(--s-3), env(safe-area-inset-top)); }
