@@ -26,7 +26,7 @@ env:
 jobs:
   hosting:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
 
@@ -37,11 +37,13 @@ jobs:
 
       - run: npm ci
 
-      # Astro keeps its resized preview images here; reusing them skips re-encoding unchanged renders
+      # Astro keeps its resized preview images here; reusing them skips re-encoding unchanged renders. The
+      # catalog is fetched during the build, so nothing on disk names it beforehand: each run restores the newest
+      # cache and saves its own (a cache whose key matched exactly would never be saved again).
       - uses: actions/cache@v4
         with:
           path: node_modules/.astro
-          key: astro-${{ hashFiles('src/content/assets/*.json') }}
+          key: astro-${{ github.run_id }}
           restore-keys: astro-
 
       - run: npm run build
