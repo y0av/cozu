@@ -27,6 +27,11 @@ jobs:
   hosting:
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    # actions: write lets the job delete the older preview image caches
+    permissions:
+      contents: read
+      id-token: write
+      actions: write
     steps:
       - uses: actions/checkout@v4
 
@@ -39,14 +44,33 @@ jobs:
 
       # Astro keeps its resized preview images here; reusing them skips re-encoding unchanged renders. The
       # catalog is fetched during the build, so nothing on disk names it beforehand: each run restores the newest
-      # cache and saves its own (a cache whose key matched exactly would never be saved again).
-      - uses: actions/cache@v4
+      # cache and saves its own under a new key (a cache whose key matched exactly would never be saved again),
+      # then deletes the older ones, so only the newest is kept.
+      - name: Restore the preview image cache
+        uses: actions/cache/restore@v4
         with:
           path: node_modules/.astro
           key: astro-${{ github.run_id }}
           restore-keys: astro-
 
       - run: npm run build
+
+      - name: Save the preview image cache
+        uses: actions/cache/save@v4
+        with:
+          path: node_modules/.astro
+          key: astro-${{ github.run_id }}
+
+      - name: Delete the older preview image caches
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          KEEP: astro-${{ github.run_id }}
+        run: |
+          gh cache list --key astro- --limit 100 --json key --jq '.[].key' | while read -r key; do
+            if [ "$key" != "$KEEP" ]; then gh cache delete "$key"; fi
+          done
 
       - uses: google-github-actions/auth@v2
         with:
