@@ -46,9 +46,9 @@ var V={p:location.pathname.slice(0,200),r:document.referrer.slice(0,300),ref:(ne
 function note(x){if(V.ev.length<30)V.ev.push(String(x).slice(0,60))}
 window.cozuTrack=function(n,o){var e={},k;for(k in p)e[k]=p[k];for(k in o)e[k]=o[k];gtag('event',n,e);note(n+(o&&o.part?':'+o.part:o&&o.search_term?':'+o.search_term+'='+o.results:''))};
 function seen(){if(t0){V.ms+=Date.now()-t0;t0=0}}
-function send(){seen();V.n++;try{navigator.sendBeacon('/_v',JSON.stringify(V))}catch(e){}}
-addEventListener('visibilitychange',function(){if(document.visibilityState==='hidden')send();else t0=Date.now()});
-addEventListener('pagehide',function(){if(t0)send()});
+var gone=0;function send(){if(gone)return;gone=1;seen();V.n++;try{navigator.sendBeacon('/_v',JSON.stringify(V))}catch(e){}}
+addEventListener('visibilitychange',function(){if(document.visibilityState==='hidden')send();else{gone=0;t0=Date.now()}});
+addEventListener('pagehide',send);
 addEventListener('scroll',function(){var h=document.documentElement.scrollHeight;if(h)V.sc=Math.max(V.sc,Math.min(100,Math.round((scrollY+innerHeight)/h*100)))},{passive:true});
 ['pointerdown','keydown','touchstart'].forEach(function(t){addEventListener(t,function(e){if(e.isTrusted)V.in=1},{passive:true,capture:true})});
 addEventListener('click',function(e){var a=e.target&&e.target.closest&&e.target.closest('a[data-dl]');if(a)note('download:'+new URL(a.href).pathname.split('/').pop())},true);
