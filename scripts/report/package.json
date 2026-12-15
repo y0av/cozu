@@ -1,0 +1,9 @@
+{
+  "name": "cozu-report",
+  "private": true,
+  "type": "module",
+  "description": "The visitors report's PDF layout needs pdfkit: npm ci here once (scripts/visitors.mjs).",
+  "dependencies": {
+    "pdfkit": "0.21.0"
+  }
+}

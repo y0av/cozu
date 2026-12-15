@@ -125,12 +125,10 @@ Links Cozu places elsewhere carry a `?ref=` tag naming the place (`github-readme
 `awesome-mcp`, `mcp-so`), so a visit from a page that hides its address (GitHub sends only `github.com`)
 still says where it came from.
 
-Every Monday at 08:00 Israel time the scheduled function `weeklyReport` sends the week's visitors report to
-Telegram as a PDF (`functions/report.js` collects it through the BigQuery dataset, `functions/report-pdf.js` lays it
-out). Secrets: `TELEGRAM_BOT_TOKEN`, and `REPORT_OWN_ASNS` (the operator's own networks, counted apart). For
-the Google section the function's service account must be a user of the Search Console property.
-
-`node scripts/visitors.mjs [days] [--pdf file]` prints the same report, or writes the PDF. It reports who used the site from these counts: people (browsers on home or
+`node scripts/visitors.mjs [days] [--week] [--pdf file] [--telegram]` reports who used the site from these counts
+(`scripts/report/report.js` collects it through the BigQuery dataset, `scripts/report/report-pdf.js` lays it out as
+a PDF; `npm ci` in `scripts/report` once). Every Monday at 08:00 the build server runs it from cron with `--week
+--telegram`, which sends the last full week to Telegram as a PDF. It covers: people (browsers on home or
 mobile networks that clicked or typed), with how they arrived, the pages they read and what they downloaded;
 the AI assistants and agents that searched through the MCP server or the API, and what they asked for; the
 searches that still find nothing, asked again of the live search; and a tally of the bots. Networks are looked

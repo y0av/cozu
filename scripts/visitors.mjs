@@ -1,7 +1,12 @@
-// Who used cozu.xyz: the visitors report (functions/report.js) for the last days, printed as text, or written as
-// the same PDF the weeklyReport function sends to Telegram every Monday.
+// Who used cozu.xyz: the visitors report (scripts/report/report.js) for the last days, printed as text, written as
+// a PDF (scripts/report/report-pdf.js), or sent to Telegram as that PDF with a few lines of summary.
 //
-//   node scripts/visitors.mjs [days=7] [--pdf report.pdf]
+//   node scripts/visitors.mjs [days=7] [--week] [--pdf report.pdf] [--telegram]
+//
+// --week reports the last full week, Monday to Sunday in Israel time. --telegram sends the PDF to the chat in
+// COZU_TELEGRAM_CHAT with the bot whose TELEGRAM_BOT_TOKEN is in the environment or in the env file named by
+// COZU_TELEGRAM_ENV (default ~/telegram-claude-bot/.env). The build server runs `--week --telegram` from cron every
+// Monday at 08:00. The PDF layout needs pdfkit: `npm ci` in scripts/report once.
 //
 // Reads Cozu's own counts from the cozu-events log bucket through its linked BigQuery dataset, so it needs gcloud
 // signed in with read access to the project. Networks come from iptoasn.com's free database (cached for a week in
@@ -14,12 +19,12 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { collect, fetchAsnDb, span, when, where } from '../functions/report.js';
-import { renderPdf } from '../functions/report-pdf.js';
+import { collect, fetchAsnDb, lastWeekEnd, span, summary, when, where } from './report/report.js';
 
 const args = process.argv.slice(2);
 const days = Number(args.find((a) => /^\d+$/.test(a)) || 7);
 const pdfAt = args.indexOf('--pdf');
+const until = args.includes('--week') ? lastWeekEnd() : Date.now();
 const ownAsns = new Set((process.env.COZU_OWN_ASNS || '').split(',').map((s) => s.trim().replace(/^AS/i, '')).filter(Boolean));
 
 const gtoken = (cmd, env) => execFileSync('gcloud', cmd, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], env: { ...process.env, ...env } }).trim();
@@ -34,13 +39,30 @@ if (!existsSync(dbFile) || Date.now() - statSync(dbFile).mtimeMs > 7 * 864e5) {
   mkdirSync(cacheDir, { recursive: true });
   try { writeFileSync(dbFile, await fetchAsnDb()); } catch (e) { if (!existsSync(dbFile)) console.error(`${e.message}: networks unknown`); }
 }
-const r = await collect({ token, gscToken, asnDb: existsSync(dbFile) ? readFileSync(dbFile) : null, days, ownAsns });
+const r = await collect({ token, gscToken, asnDb: existsSync(dbFile) ? readFileSync(dbFile) : null, days: args.includes('--week') ? 7 : days, until, ownAsns });
 
-if (pdfAt >= 0) {
-  const file = args[pdfAt + 1] || 'visitors.pdf';
-  writeFileSync(file, await renderPdf(r));
-  console.log(`wrote ${file}`);
+if (pdfAt >= 0 || args.includes('--telegram')) {
+  const { renderPdf } = await import('./report/report-pdf.js');
+  const pdf = await renderPdf(r);
+  if (pdfAt >= 0) { writeFileSync(args[pdfAt + 1] || 'visitors.pdf', pdf); console.log(`wrote ${args[pdfAt + 1] || 'visitors.pdf'}`); }
+  if (args.includes('--telegram')) await telegram(pdf);
   process.exit(0);
+}
+
+/** Send the PDF with the summary as its caption. The token is read here and never printed. */
+async function telegram(pdf) {
+  const chat = process.env.COZU_TELEGRAM_CHAT;
+  let tok = process.env.TELEGRAM_BOT_TOKEN;
+  const envFile = process.env.COZU_TELEGRAM_ENV || join(homedir(), 'telegram-claude-bot', '.env');
+  if (!tok && existsSync(envFile)) tok = (readFileSync(envFile, 'utf8').match(/^TELEGRAM_BOT_TOKEN=["']?([^"'\r\n]+)/m) || [])[1];
+  if (!chat || !tok) throw new Error('Telegram: set COZU_TELEGRAM_CHAT, and TELEGRAM_BOT_TOKEN or its env file');
+  const form = new FormData();
+  form.append('chat_id', chat);
+  form.append('caption', summary(r));
+  form.append('document', new Blob([pdf], { type: 'application/pdf' }), `cozu-visitors-${new Date(r.until - 864e5).toISOString().slice(0, 10)}.pdf`);
+  const res = await fetch(`https://api.telegram.org/bot${tok}/sendDocument`, { method: 'POST', body: form });
+  if (!res.ok) throw new Error(`Telegram answered HTTP ${res.status}`);
+  console.log(`${new Date().toISOString()} sent the report for ${span(r)} to Telegram`);
 }
 
 const c = r.counts, out = [];

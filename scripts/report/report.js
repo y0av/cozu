@@ -1,7 +1,7 @@
 // The visitors report's data, from Cozu's own counts (the `track` lines, kept long term in the cozu-events log
 // bucket and queried through its linked BigQuery dataset), the networks in iptoasn.com's free database, the live
-// search, and Google Search Console. scripts/visitors.mjs prints it; the weeklyReport function (index.js) sends it
-// to Telegram as a PDF (report-pdf.js).
+// search, and Google Search Console. scripts/visitors.mjs prints it, or lays it out as a PDF (report-pdf.js) and
+// sends it to Telegram; the build server does that every Monday from cron.
 import { gunzipSync } from 'node:zlib';
 
 const PROJECT = 'cozu-a';
@@ -239,6 +239,15 @@ async function searchConsole(token, since, until) {
       .sort((a, b) => b.clicks - a.clicks || b.impressions - a.impressions),
     pages: pages.map((r) => ({ page: clean(r.keys[0]), clicks: r.clicks, impressions: r.impressions, position: r.position })).sort((a, b) => b.impressions - a.impressions),
   };
+}
+
+/** The end of the last full week, Monday to Sunday in Israel time: this Monday at midnight. */
+export function lastWeekEnd(now = new Date()) {
+  const d = new Date(`${now.toLocaleDateString('en-CA', { timeZone: TZ })}T12:00:00Z`);
+  d.setUTCDate(d.getUTCDate() - ((d.getUTCDay() + 6) % 7));
+  const day = d.toISOString().slice(0, 10);
+  const offset = new Date(`${day}T00:00:00Z`).toLocaleString('en-US', { timeZone: TZ, timeZoneName: 'longOffset' }).match(/GMT([+-]\d\d:\d\d)/)?.[1] || '+02:00';
+  return Date.parse(`${day}T00:00:00${offset}`);
 }
 
 export const where = (n) => `${n.cc} ${n.name.replace(/\s*-\s*/g, ' ').replace(/,\s*[A-Z]{2}$/, '').slice(0, 38)}`;
