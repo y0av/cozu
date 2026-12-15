@@ -130,7 +130,8 @@ mobile networks that clicked or typed), with how they arrived, the pages they re
 the AI assistants and agents that searched through the MCP server or the API, and what they asked for; the
 searches that still find nothing, asked again of the live search; and a tally of the bots. Networks are looked
 up in the free iptoasn.com database. `COZU_OWN_ASNS` (comma-separated AS numbers) counts the operator's own
-networks apart.
+networks apart. With a Search Console login (the command is at the top of the script), it adds the Google searches the
+site appeared in, with clicks, appearances and positions.
 
 ## Develop
 

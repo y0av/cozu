@@ -12,6 +12,10 @@
 //
 // Needs gcloud signed in with log read access to the project. COZU_OWN_ASNS (AS numbers, comma separated)
 // marks the operator's own networks: their visits are counted apart.
+// Google search terms come from Search Console, which needs its own read-only login, kept in a separate gcloud
+// config folder so the main login is untouched (COZU_GSC_CONFIG overrides the folder):
+//   CLOUDSDK_CONFIG=~/.config/gcloud-cozu-gsc gcloud auth application-default login \
+//     --scopes=https://www.googleapis.com/auth/webmasters.readonly,https://www.googleapis.com/auth/cloud-platform
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -166,6 +170,32 @@ for (const [q, n] of queries) {
   } catch { /* the search is down: skip */ }
 }
 say(empty.length ? empty.map((q) => `- ${q}`).join('\n') : '(none)');
+
+// ---- Google: what people searched for when the site showed up (Search Console; its numbers lag two or three days)
+say();
+say('## Google search');
+try {
+  const token = execFileSync('gcloud', ['auth', 'application-default', 'print-access-token'], {
+    encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], env: { ...process.env, CLOUDSDK_CONFIG: process.env.COZU_GSC_CONFIG || join(homedir(), '.config', 'gcloud-cozu-gsc') },
+  }).trim();
+  const gsc = async (dimensions, rowLimit) => {
+    const r = await fetch('https://www.googleapis.com/webmasters/v3/sites/sc-domain%3Acozu.xyz/searchAnalytics/query', {
+      method: 'POST', headers: { authorization: `Bearer ${token}`, 'x-goog-user-project': 'cozu-a', 'content-type': 'application/json' },
+      body: JSON.stringify({ startDate: since.toISOString().slice(0, 10), endDate: new Date().toISOString().slice(0, 10), dimensions, rowLimit }),
+    });
+    if (!r.ok) throw new Error(`Search Console: HTTP ${r.status}`);
+    return (await r.json()).rows || [];
+  };
+  const [all] = await gsc([], 1);
+  say(`- ${all?.clicks || 0} clicks from ${all?.impressions || 0} appearances in Google results (rare searches are hidden by Google)`);
+  const pos = (r) => r.position.toFixed(0);
+  const qp = (await gsc(['query', 'page'], 200)).sort((a, b) => b.clicks - a.clicks || b.impressions - a.impressions);
+  for (const r of qp.slice(0, 20)) say(`  - "${r.keys[0]}" -> ${r.keys[1].replace('https://cozu.xyz', '') || '/'}: ${r.clicks} clicks, ${r.impressions} shown, position ${pos(r)}`);
+  const pages = (await gsc(['page'], 200)).sort((a, b) => b.impressions - a.impressions);
+  say(`- pages shown most: ${pages.slice(0, 10).map((r) => `${r.keys[0].replace('https://cozu.xyz', '') || '/'} (${r.impressions}, position ${pos(r)}${r.clicks ? `, ${r.clicks} clicks` : ''})`).join(', ') || '(none)'}`);
+} catch (e) {
+  say(`(no Search Console data: ${e.message.split('\n')[0].slice(0, 120)}; see the login at the top of this script)`);
+}
 
 say();
 say('## Bots');
