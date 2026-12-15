@@ -10,6 +10,7 @@
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.32.2",
     "firebase-functions": "7.4.0",
+    "pdfkit": "0.21.0",
     "zod": "^3.25.76"
   }
 }

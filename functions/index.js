@@ -3,19 +3,28 @@
 // sends the caller to the file in Storage). All read the static catalog the site publishes, cached in memory
 // for five minutes. POST /_ingest/hosting takes the Hosting request log from Pub/Sub for analytics (track.js).
 // POST /_v takes the visit note the pages send when they are hidden or left (Base.astro).
+// weeklyReport runs every Monday at 08:00 Israel time and sends the visitors report (report.js) to Telegram as a PDF.
 // Deployed by .github/workflows/deploy.yml on every push to main that changes this folder.
 import { timingSafeEqual } from 'node:crypto';
 import { onRequest } from 'firebase-functions/v2/https';
+import { onSchedule } from 'firebase-functions/v2/scheduler';
 import { defineSecret } from 'firebase-functions/params';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { z } from 'zod';
 import { track, caller, hostingRequest, CID } from './track.js';
+import { collect, fetchAsnDb, summary as reportSummary, TZ } from './report.js';
+import { renderPdf } from './report-pdf.js';
 
 // GA_MP_SECRET: the Measurement Protocol key of the site's Analytics stream.
 // INGEST_TOKEN: shared with the Pub/Sub push subscription that delivers the Hosting request log.
 const GA_MP_SECRET = defineSecret('GA_MP_SECRET');
 const INGEST_TOKEN = defineSecret('INGEST_TOKEN');
+// TELEGRAM_BOT_TOKEN: the bot that sends the weekly report. REPORT_OWN_ASNS: the operator's own networks (AS numbers,
+// comma separated), whose visits the report counts apart; a secret only to keep them out of this public repo.
+const TELEGRAM_BOT_TOKEN = defineSecret('TELEGRAM_BOT_TOKEN');
+const REPORT_OWN_ASNS = defineSecret('REPORT_OWN_ASNS');
+const REPORT_CHAT = '114222182';
 const BUCKET = 'cozu-a.firebasestorage.app';
 
 const SITE = 'https://cozu.xyz';
@@ -268,4 +277,34 @@ export const api = onRequest({ region: 'us-central1', memory: '256MiB', maxInsta
   }
 
   res.status(404).json({ error: 'Not found. Docs: https://cozu.xyz/developers' });
+});
+
+/** An access token for the function's own service account, from the metadata server. */
+async function metadataToken(scopes) {
+  const q = scopes ? `?scopes=${encodeURIComponent(scopes)}` : '';
+  const r = await fetch(`http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token${q}`, { headers: { 'Metadata-Flavor': 'Google' } });
+  if (!r.ok) throw new Error(`metadata token: HTTP ${r.status}`);
+  return (await r.json()).access_token;
+}
+
+/** The week before this Monday, Monday to Sunday in Israel time, as a PDF in Telegram with a few lines of summary. */
+export const weeklyReport = onSchedule({ schedule: '0 8 * * 1', timeZone: TZ, region: 'us-central1', memory: '1GiB', timeoutSeconds: 540, retryCount: 1, secrets: [TELEGRAM_BOT_TOKEN, REPORT_OWN_ASNS] }, async () => {
+  const now = new Date();
+  const today = now.toLocaleDateString('en-CA', { timeZone: TZ });
+  const offset = now.toLocaleString('en-US', { timeZone: TZ, timeZoneName: 'longOffset' }).match(/GMT([+-]\d\d:\d\d)/)?.[1] || '+02:00';
+  const until = Date.parse(`${today}T00:00:00${offset}`);
+  const token = await metadataToken();
+  // Search Console reads with the service account, which the property lists as a user; without it the report says so
+  const gscToken = await metadataToken('https://www.googleapis.com/auth/webmasters.readonly').catch(() => null);
+  const asnDb = await fetchAsnDb().catch((e) => { console.error('report: networks unknown', e.message); return null; });
+  const ownAsns = new Set(REPORT_OWN_ASNS.value().split(',').map((x) => x.trim().replace(/^AS/i, '')).filter(Boolean));
+  const report = await collect({ token, gscToken, asnDb, until, days: 7, ownAsns });
+  const pdf = await renderPdf(report);
+  const form = new FormData();
+  form.append('chat_id', REPORT_CHAT);
+  form.append('caption', reportSummary(report));
+  form.append('document', new Blob([pdf], { type: 'application/pdf' }), `cozu-visitors-${new Date(until - 864e5).toLocaleDateString('en-CA', { timeZone: TZ })}.pdf`);
+  const res = await fetch(`https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN.value()}/sendDocument`, { method: 'POST', body: form });
+  if (!res.ok) throw new Error(`report: Telegram answered HTTP ${res.status} ${(await res.text()).slice(0, 200)}`);
+  console.log(JSON.stringify({ severity: 'INFO', message: 'report sent', people: report.counts.people, bytes: pdf.length }));
 });
