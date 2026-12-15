@@ -2,6 +2,7 @@
 // GET /api/v1/search, and the download redirect GET /dl/<asset>/<version>/<file> (counts the download, then
 // sends the caller to the file in Storage). All read the static catalog the site publishes, cached in memory
 // for five minutes. POST /_ingest/hosting takes the Hosting request log from Pub/Sub for analytics (track.js).
+// POST /_v takes the visit note the pages send when they are hidden or left (Base.astro).
 // Deployed by .github/workflows/deploy.yml on every push to main that changes this folder.
 import { timingSafeEqual } from 'node:crypto';
 import { onRequest } from 'firebase-functions/v2/https';
@@ -166,6 +167,32 @@ async function download(req, res, path) {
   res.redirect(302, target);
 }
 
+const VISIT_EVENT = /^[a-z0-9_]{2,20}(?::[^\x00-\x1f]{1,50})?$/;
+const clampN = (v, max) => Math.max(0, Math.min(max, Math.round(Number(v) || 0)));
+
+/**
+ * A page's visit note (Base.astro): which page, how the visitor arrived, how long the page was in view, how far
+ * it was scrolled, whether a person touched it, and what was done on it. Logged only: the page's Analytics tag
+ * already counts the visit. A page that was hidden and shown again sends one note per hiding, numbered by n;
+ * the last one of a pv holds the totals.
+ */
+async function visit(req, res) {
+  let v = req.body;
+  try {
+    if (Buffer.isBuffer(v)) v = v.toString('utf8');
+    if (typeof v === 'string') v = v.length <= 8192 ? JSON.parse(v) : null;
+  } catch { v = null; }
+  if (!v || typeof v !== 'object' || typeof v.p !== 'string' || !v.p.startsWith('/')) { res.status(400).end(); return; }
+  const str = (x, n) => (typeof x === 'string' && x ? x.slice(0, n) : undefined);
+  const events = (Array.isArray(v.ev) ? v.ev : []).filter((e) => typeof e === 'string' && VISIT_EVENT.test(e)).slice(0, 30);
+  const who = { ...caller(req), url: `${SITE}${v.p.slice(0, 200)}`, referrer: str(v.r, 300), page: true };
+  await track(GA_MP_SECRET.value(), who, 'page_visit', {
+    path: v.p.slice(0, 200), ref: str(v.ref, 40), pv: str(v.pv, 12), n: clampN(v.n, 100),
+    seconds: clampN(v.ms / 1000, 86400), scroll: clampN(v.sc, 100), interacted: v.in ? 1 : 0, events: events.join('; ') || undefined,
+  }, v.wd ? 'agent' : undefined, { ga: false });
+  res.status(204).end();
+}
+
 function sameToken(a, b) {
   const x = Buffer.from(String(a || '')), y = Buffer.from(String(b || ''));
   return x.length === y.length && timingSafeEqual(x, y);
@@ -179,6 +206,12 @@ export const api = onRequest({ region: 'us-central1', memory: '256MiB', maxInsta
   if (path.startsWith('/dl/')) {
     if (req.method !== 'GET' && req.method !== 'HEAD') { res.status(405).set('Allow', 'GET, HEAD').end(); return; }
     await download(req, res, path);
+    return;
+  }
+
+  if (path === '/_v') {
+    if (req.method !== 'POST') { res.status(405).set('Allow', 'POST').end(); return; }
+    await visit(req, res);
     return;
   }
 

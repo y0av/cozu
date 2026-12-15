@@ -58,10 +58,24 @@ export function classify(ua = '') {
 }
 
 // A stable pseudonymous id for a caller without the page's cookie: a hash of address and User-Agent,
-// salted with a server secret. The address itself never leaves the function.
+// salted with a server secret. The full address itself never leaves the function.
 function pseudoId(salt, ip, ua) {
   const h = createHash('sha256').update(`${salt}|${ip}|${ua}`).digest();
   return `${h.readUInt32BE(0)}.${h.readUInt32BE(4)}`;
+}
+/**
+ * The network an address belongs to, without the address: the /24 of an IPv4 address, the /48 of an IPv6 one.
+ * Enough to look up the network's owner and country (a home ISP, a mobile carrier or a hosting company) when
+ * reporting, which is what tells people from bots that send browser User-Agents.
+ */
+export function netOf(ip = '') {
+  ip = ip.trim().replace(/^::ffff:/i, '');
+  if (/^\d{1,3}(\.\d{1,3}){3}$/.test(ip)) return `${ip.split('.').slice(0, 3).join('.')}.0/24`;
+  if (!ip.includes(':')) return undefined;
+  const [head, tail = ''] = ip.split('::');
+  const h = head ? head.split(':') : [], t = tail ? tail.split(':') : [];
+  const full = ip.includes('::') ? [...h, ...Array(Math.max(0, 8 - h.length - t.length)).fill('0'), ...t] : h;
+  return `${full.slice(0, 3).map((x) => (parseInt(x, 16) || 0).toString(16)).join(':')}::/48`;
 }
 const session30 = () => Math.floor(Date.now() / 1_800_000) * 1800;   // a 30-minute bucket stands in for a session
 export const CID = /^\d{1,12}\.\d{1,12}$/;
@@ -69,11 +83,11 @@ export const CID = /^\d{1,12}\.\d{1,12}$/;
 const INTERNAL = /^cozu-/i;
 const SID = /^\d{1,12}$/;
 
-function params(obj) {
+function params(obj, max = 100) {
   const out = {};
   for (const [k, v] of Object.entries(obj)) {
     if (v === undefined || v === null || v === '') continue;
-    out[k] = typeof v === 'number' ? v : String(v).slice(0, 100);   // Analytics truncates longer values
+    out[k] = typeof v === 'number' ? v : String(v).slice(0, max);   // Analytics truncates past 100
   }
   return out;
 }
@@ -82,19 +96,23 @@ function params(obj) {
  * Record one event. `who` describes the caller: ua, ip, and the page's Analytics ids (cid, sid) when a
  * browser passed them along (download links do), so the event joins that visitor's session.
  * `force` overrides the traffic class (an MCP call is an agent even when it carries a browser string).
+ * Every log line carries `vid`, a pseudonymous visitor id that groups one caller's events, and `net`, the
+ * caller's network (netOf). `opts.ga === false` keeps the event in the log only, out of Analytics: the page's
+ * own beacon uses it, since the Analytics tag already counts those visits.
  */
-export async function track(secret, who, name, extra = {}, force) {
+export async function track(secret, who, name, extra = {}, force, opts = {}) {
   const c = classify(who.ua);
   if (force && c.traffic === 'human') c.traffic = force;
   // A browser string proves nothing: scrapers send one. A caller counts as a person only when it came from
   // a page that ran the site's script (who.page: download links carry js=1 or the Analytics ids).
   else if (c.traffic === 'human' && !who.page) Object.assign(c, { traffic: 'bot', client_type: 'unverified_browser' });
-  const ev = params({ traffic: c.traffic, client_type: c.client_type, agent: c.agent, page_location: who.url, page_referrer: who.referrer, ...extra });
+  const ev = params({ traffic: c.traffic, client_type: c.client_type, agent: c.agent, page_location: who.url, page_referrer: who.referrer, ...extra }, opts.ga === false ? 1000 : 100);
   const internal = INTERNAL.test(who.ua || '');
-  console.log(JSON.stringify({ severity: 'INFO', message: `track ${name}`, event: name, ...ev, ...(internal && { internal: true }), ua: (who.ua || '').slice(0, 300) }));
-  if (!secret || secret === 'unset' || internal) return;   // Cozu's own checks stay in the log, out of Analytics
+  const vid = pseudoId(secret || 'unset', who.ip || '', who.ua || '');
+  console.log(JSON.stringify({ severity: 'INFO', message: `track ${name}`, event: name, ...ev, vid, net: netOf(who.ip), ...(internal && { internal: true }), ua: (who.ua || '').slice(0, 300) }));
+  if (!secret || secret === 'unset' || internal || opts.ga === false) return;   // Cozu's own checks stay in the log, out of Analytics
   const body = {
-    client_id: CID.test(who.cid || '') ? who.cid : pseudoId(secret, who.ip || '', who.ua || ''),
+    client_id: CID.test(who.cid || '') ? who.cid : vid,
     user_properties: { traffic: { value: c.traffic }, client_type: { value: c.client_type } },
     events: [{ name, params: { ...ev, session_id: SID.test(who.sid || '') ? Number(who.sid) : session30(), engagement_time_msec: 1 } }],
   };

@@ -1,6 +1,6 @@
 # Cozu
 
-Free, game-ready 3D models for games, apps and film, at [cozu.xyz](https://cozu.xyz). No account, no key.
+Free, game-ready 3D models for games, apps and film, at [cozu.xyz](https://cozu.xyz/?ref=github-readme). No account, no key.
 Models are under CC BY 4.0: use them in commercial work and credit each one with its line, which links
 back to its page on cozu.xyz.
 
@@ -22,7 +22,7 @@ catalog entries live in Firebase Storage, and publishing a model changes nothing
   OpenAPI at `/api/v1/openapi.json`.
 - `https://cozu.xyz/llms.txt`, `/llms-full.txt`, and every model as Markdown at `/assets/{id}.md`.
 
-Docs: [cozu.xyz/developers](https://cozu.xyz/developers).
+Docs: [cozu.xyz/developers](https://cozu.xyz/developers?ref=github-readme).
 
 ## How it is built
 
@@ -84,7 +84,13 @@ property (`human`, `agent` or `bot`) and a `client_type` (browser, ai_agent, ai_
 script, headless, link_preview, ...).
 
 - **Pages:** the Google Analytics tag in `src/layouts/Base.astro`, loaded after the page finishes. Events:
-  `search`, `view_3d`, `copy_credit`. Cookies are off by default in the EEA, the UK and Switzerland.
+  `search`, `view_3d`, `move_part`, `copy_credit`. Cookies are off by default in the EEA, the UK and Switzerland.
+- **Visit notes:** when a page is hidden or left, `Base.astro` sends `POST /_v` to the function with the page,
+  the referrer, a `?ref=` tag if the link had one, the seconds in view, the scroll depth, whether a person
+  clicked, typed or tapped (trusted input events only), and what was done on the page (searches with their
+  result counts, 3D views, moving parts, download clicks). The function logs it as `page_visit`, not to
+  Analytics. Crawlers that run the page's script rarely hide or leave a page, and never touch it: a visit note
+  with `interacted: 1` is a person.
 - **Downloads, API, MCP:** the Cloud Function counts each call and sends it with the Measurement Protocol
   (`functions/track.js`): `download` (every file URL goes through `/dl/`, which redirects to Storage),
   `api_search`, `mcp_call`. A `via` parameter says where a download or search came from: `site`, `mcp`,
@@ -106,7 +112,25 @@ To see who the callers are, `node scripts/who-is-calling.mjs [days] [--ips]` gro
 `gcloud` signed in with log read access.
 
 Secrets in Secret Manager: `GA_MP_SECRET` (Measurement Protocol key) and `INGEST_TOKEN` (shared with the
-push subscription). Every event is also written to Cloud Logging as a `track <event>` line.
+push subscription). Every event is also written to Cloud Logging as a `track <event>` line, with `vid` (a
+salted hash of the caller's address and User-Agent, which groups one caller's events) and `net` (the network
+part of the address: the first three numbers of an IPv4 address, the first 48 bits of an IPv6 one). Full
+addresses stay in the Hosting and Cloud Run request logs, which Cloud Logging keeps for 30 days, as the privacy
+page says. The log sink `cozu-events` copies the `track` lines to the log bucket `cozu-events`, kept for ten
+years, with Log Analytics on and linked to the BigQuery dataset `cozu_events` for SQL. The counts and page
+requests from before 15 Dec 2026 are archived without addresses in the private
+`sources/_analytics/` folder of the Storage bucket.
+
+Links Cozu places elsewhere carry a `?ref=` tag naming the place (`github-readme`, `public-apis`,
+`awesome-mcp`, `mcp-so`), so a visit from a page that hides its address (GitHub sends only `github.com`)
+still says where it came from.
+
+`node scripts/visitors.mjs [days]` reports who used the site from these counts: people (browsers on home or
+mobile networks that clicked or typed), with how they arrived, the pages they read and what they downloaded;
+the AI assistants and agents that searched through the MCP server or the API, and what they asked for; the
+searches that still find nothing, asked again of the live search; and a tally of the bots. Networks are looked
+up in the free iptoasn.com database. `COZU_OWN_ASNS` (comma-separated AS numbers) counts the operator's own
+networks apart.
 
 ## Develop
 

@@ -31,6 +31,13 @@
         }
       },
       {
+        "source": "/_v",
+        "function": {
+          "functionId": "api",
+          "region": "us-central1"
+        }
+      },
+      {
         "source": "/api/v1/search",
         "function": {
           "functionId": "api",

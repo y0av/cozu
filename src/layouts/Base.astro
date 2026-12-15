@@ -32,13 +32,26 @@ const year = new Date().getFullYear();
 // Once the tag is up, download links get the visitor's Analytics ids so the counted download joins the visit.
 // Before that, they get js=1 even when the tag is blocked: the server counts a download as a person's only when
 // the link came from a page that ran this script, since scrapers send browser User-Agents too.
+// The visit note: when the page is hidden or left, it sends Cozu's own server (POST /_v, functions/index.js)
+// the page, how the visitor arrived (the referrer and a ?ref= tag on our own links), how long the page was in
+// view, how far it was scrolled, whether a person touched it (a click, a key or a tap) and what was done on it.
+// No cookie. Crawlers that run scripts rarely hide or leave a page, so these notes are almost all people's.
 const EU = ['AT','BE','BG','HR','CY','CZ','DK','EE','FI','FR','DE','GR','HU','IE','IT','LV','LT','LU','MT','NL','PL','PT','RO','SK','SI','ES','SE','IS','LI','NO','GB','CH'];
 const analytics = `window.dataLayer=window.dataLayer||[];function gtag(){dataLayer.push(arguments)}
 (function(){var ID='${GA_ID}',ua=navigator.userAgent||'';
 var bot=/bot\\b|bot\\/|crawl|spider|slurp|facebookexternalhit|preview/i.test(ua);
 var auto=!bot&&(navigator.webdriver||/HeadlessChrome|PhantomJS|Puppeteer|Playwright|Selenium|Lighthouse/i.test(ua));
 var p={traffic:bot?'bot':auto?'agent':'human',client_type:bot?'crawler':auto?'headless':'browser'};
-window.cozuTrack=function(n,o){var e={},k;for(k in p)e[k]=p[k];for(k in o)e[k]=o[k];gtag('event',n,e)};
+var V={p:location.pathname.slice(0,200),r:document.referrer.slice(0,300),ref:(new URLSearchParams(location.search).get('ref')||'').slice(0,40),pv:Math.random().toString(36).slice(2,10),ms:0,sc:0,in:0,wd:navigator.webdriver?1:0,ev:[],n:0},t0=document.visibilityState==='visible'?Date.now():0;
+function note(x){if(V.ev.length<30)V.ev.push(String(x).slice(0,60))}
+window.cozuTrack=function(n,o){var e={},k;for(k in p)e[k]=p[k];for(k in o)e[k]=o[k];gtag('event',n,e);note(n+(o&&o.part?':'+o.part:o&&o.search_term?':'+o.search_term+'='+o.results:''))};
+function seen(){if(t0){V.ms+=Date.now()-t0;t0=0}}
+function send(){seen();V.n++;try{navigator.sendBeacon('/_v',JSON.stringify(V))}catch(e){}}
+addEventListener('visibilitychange',function(){if(document.visibilityState==='hidden')send();else t0=Date.now()});
+addEventListener('pagehide',function(){if(t0)send()});
+addEventListener('scroll',function(){var h=document.documentElement.scrollHeight;if(h)V.sc=Math.max(V.sc,Math.min(100,Math.round((scrollY+innerHeight)/h*100)))},{passive:true});
+['pointerdown','keydown','touchstart'].forEach(function(t){addEventListener(t,function(e){if(e.isTrusted)V.in=1},{passive:true,capture:true})});
+addEventListener('click',function(e){var a=e.target&&e.target.closest&&e.target.closest('a[data-dl]');if(a)note('download:'+new URL(a.href).pathname.split('/').pop())},true);
 var D='denied';
 gtag('consent','default',{ad_storage:D,ad_user_data:D,ad_personalization:D,analytics_storage:D,region:${JSON.stringify(EU)}});
 gtag('consent','default',{ad_storage:D,ad_user_data:D,ad_personalization:D,analytics_storage:'granted'});
