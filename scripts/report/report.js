@@ -100,28 +100,65 @@ function source(v) {
 const dayKey = (t) => new Date(t).toLocaleDateString('en-CA', { timeZone: TZ });   // YYYY-MM-DD in Israel time
 const weekKey = (t) => { const d = new Date(`${dayKey(t)}T12:00:00Z`); d.setUTCDate(d.getUTCDate() - ((d.getUTCDay() + 6) % 7)); return d.toISOString().slice(0, 10); };
 
+/** Run fn over items, at most n at a time; the results keep the items' order. */
+async function pool(items, n, fn) {
+  const out = new Array(items.length);
+  let next = 0;
+  await Promise.all(Array.from({ length: Math.min(n, items.length) }, async () => {
+    while (next < items.length) { const k = next++; out[k] = await fn(items[k], k); }
+  }));
+  return out;
+}
+
+/** The live search's answer for q: how many assets it finds and their ids, or null when the search is down. */
+async function liveSearch(q, limit = 5) {
+  try {
+    const r = await (await fetch(`${SITE}/api/v1/search?q=${encodeURIComponent(q)}&limit=${limit}`, { headers: { 'user-agent': UA } })).json();
+    return { count: r.count || 0, ids: (r.results || []).map((x) => x.id) };
+  } catch { return null; }
+}
+
+// words that say how a model should look or what file it comes in, not what it is: a search is not retried on them alone
+const STOP = new Set(['the', 'and', 'for', 'with', 'free', 'model', 'models', 'asset', 'assets', 'game', 'ready', 'pack', 'set', 'kit',
+  'realistic', 'stylized', 'stylised', 'low', 'poly', 'lowpoly', 'pbr', 'fbx', 'obj', 'glb', 'gltf', 'blend', 'mesh', 'prop', 'props']);
+const MODEL_FILE = /\.(zip|glb|gltf|fbx|obj|blend|usdz)$/i;
+const ASSET_API = /^\/api\/v1\/assets(?:\.json|\/([^/]+)\.json)$/;
+const pagePath = (u) => (u.replace(SITE, '').replace(/\/+$/, '') || '/');
+
 /**
  * Collect the report for the `days` before `until`. token: a Google access token for BigQuery (cloud-platform);
- * gscToken: one with the webmasters.readonly scope, or null; asnDb: the gzipped iptoasn.com file, or null.
+ * gscToken: one with the webmasters.readonly scope, or null; asnDb: the gzipped iptoasn.com file, or null;
+ * inspect: ask Google which of the sitemap's pages it has indexed (one URL Inspection call per page).
  */
-export async function collect({ token, gscToken, asnDb, days = 7, until = Date.now(), weeks = 12, ownAsns = new Set() }) {
+export async function collect({ token, gscToken, asnDb, days = 7, until = Date.now(), weeks = 12, ownAsns = new Set(), inspect = true }) {
   const since = until - days * DAY;
   const historyFrom = Math.min(since, until - weeks * 7 * DAY);
   const notInternal = '(json_payload.internal IS NULL OR NOT BOOL(json_payload.internal))';
-  const [rows, bots, dlByTraffic] = await Promise.all([
+  const notBot = "(JSON_VALUE(json_payload.traffic) != 'bot' OR JSON_VALUE(json_payload.agent) LIKE '%connector%')";
+  const googleP = gscToken ? searchConsole(gscToken, since, until).catch((e) => ({ error: e.message })) : Promise.resolve({ error: 'no Search Console login' });
+  const indexP = gscToken && inspect ? indexCoverage(gscToken).catch((e) => ({ error: e.message })) : Promise.resolve(gscToken ? null : { error: 'no Search Console login' });
+  const catalogP = fetch(`${SITE}/api/v1/assets.json`, { headers: { 'user-agent': UA } }).then((r) => r.json()).then((j) => j.assets || []).catch(() => []);
+  const [rows, bots, dlByTraffic, askRows] = await Promise.all([
     bigquery(token, `SELECT UNIX_MILLIS(timestamp) AS t, TO_JSON_STRING(json_payload) AS p FROM ${VIEW}
       WHERE timestamp >= TIMESTAMP_MILLIS(${Math.floor(historyFrom)}) AND timestamp < TIMESTAMP_MILLIS(${Math.floor(until)}) AND ${notInternal}
-      AND JSON_VALUE(json_payload.event) IN ('page_visit', 'download', 'mcp_call', 'api_search')
-      AND (JSON_VALUE(json_payload.traffic) != 'bot' OR JSON_VALUE(json_payload.agent) LIKE '%connector%')`),
+      AND (JSON_VALUE(json_payload.event) IN ('page_visit', 'download', 'mcp_call', 'api_search')
+        OR (JSON_VALUE(json_payload.event) = 'server_request' AND STARTS_WITH(JSON_VALUE(json_payload.path), '/api/v1/assets')))
+      AND ${notBot}`),
     bigquery(token, `SELECT JSON_VALUE(json_payload.agent) AS agent, COUNT(*) AS n FROM ${VIEW}
       WHERE timestamp >= TIMESTAMP_MILLIS(${Math.floor(since)}) AND timestamp < TIMESTAMP_MILLIS(${Math.floor(until)}) AND ${notInternal}
       AND JSON_VALUE(json_payload.traffic) = 'bot' GROUP BY agent ORDER BY n DESC LIMIT 12`),
     bigquery(token, `SELECT JSON_VALUE(json_payload.traffic) AS traffic, COUNT(*) AS n FROM ${VIEW}
       WHERE timestamp >= TIMESTAMP_MILLIS(${Math.floor(since)}) AND timestamp < TIMESTAMP_MILLIS(${Math.floor(until)}) AND ${notInternal}
       AND JSON_VALUE(json_payload.event) = 'download' GROUP BY traffic`),
+    // every search ever asked (the counts began on 15 Dec 2026), for the running list of searches that find nothing
+    bigquery(token, `SELECT UNIX_MILLIS(timestamp) AS t, TO_JSON_STRING(json_payload) AS p FROM ${VIEW}
+      WHERE timestamp < TIMESTAMP_MILLIS(${Math.floor(until)}) AND ${notInternal} AND ${notBot}
+      AND ((JSON_VALUE(json_payload.event) IN ('api_search', 'mcp_call') AND JSON_VALUE(json_payload.query) IS NOT NULL)
+        OR (JSON_VALUE(json_payload.event) = 'page_visit' AND JSON_VALUE(json_payload.events) LIKE '%search:%'))`),
   ]);
   const all = rows.map((r) => ({ t: Number(r.t), ...JSON.parse(r.p) })).sort((a, b) => a.t - b.t);
-  const nets = lookupNets(all.map((e) => e.net), asnDb, ownAsns);
+  const askEvents = askRows.map((r) => ({ t: Number(r.t), ...JSON.parse(r.p) }));
+  const nets = lookupNets([...all, ...askEvents].map((e) => e.net), asnDb, ownAsns);
   const netOf = (e) => nets.get(e.net) || { asn: '?', cc: '??', name: 'unknown network', kind: 'home' };
 
   // people: browsers on home or mobile networks that clicked, typed or tapped; a page view's last note holds its totals
@@ -169,54 +206,158 @@ export async function collect({ token, gscToken, asnDb, days = 7, until = Date.n
     const n = new Date(`${w}T12:00:00Z`); n.setUTCDate(n.getUTCDate() + 7); w = n.toISOString().slice(0, 10);
   }
 
-  // AI assistants and agents: one caller is one visitor id, named by its MCP initialize call
+  // AI assistants and agents: one caller is one visitor id, named by its MCP initialize call. A caller searched
+  // (search_assets, the search API), looked assets up (get_asset, the asset API) or only connected (a probe).
   const clientOf = new Map();
   for (const e of all) if (e.mcp_client && e.vid) clientOf.set(e.vid, e.mcp_client);
   const callers = new Map();
   // the operator's own networks are Cozu's own checks and tests
-  for (const e of all.filter((x) => (x.event === 'mcp_call' || x.event === 'api_search') && x.t >= since && netOf(x).kind !== 'own')) {
+  for (const e of all.filter((x) => x.t >= since && (x.event === 'mcp_call' || x.event === 'api_search' || (x.event === 'server_request' && ASSET_API.test(x.path || ''))) && netOf(x).kind !== 'own')) {
     const key = e.vid || `${e.agent}|${e.mcp_client || ''}`;
-    if (!callers.has(key)) callers.set(key, { first: e.t, client: clientOf.get(e.vid) || e.mcp_client || e.agent, net: netOf(e), calls: 0, tools: new Set(), queries: new Set(), kind: e.event === 'api_search' ? 'API' : 'MCP' });
+    if (!callers.has(key)) callers.set(key, { vid: e.vid, netPart: e.net, first: e.t, last: e.t, client: clientOf.get(e.vid) || e.mcp_client || e.agent, net: netOf(e),
+      calls: 0, tools: new Set(), queries: new Set(), lookups: new Set(), downloads: [], kind: e.event === 'mcp_call' ? 'MCP' : 'API' });
     const c = callers.get(key);
     c.calls++;
+    c.last = e.t;
+    if (e.event === 'server_request') {
+      const slug = e.path.match(ASSET_API)[1];
+      if (slug) c.lookups.add(decodeURIComponent(slug)); else c.tools.add('catalog');
+      continue;
+    }
     if (e.tool && !e.tool.startsWith('__')) c.tools.add(e.tool);
-    if (e.query) c.queries.add(e.query);
+    if (e.tool === 'get_asset') { if (e.query) c.lookups.add(String(e.query).trim().toLowerCase()); }
+    else if (e.query) c.queries.add(e.query);
   }
-  const agents = [...callers.values()].filter((c) => c.tools.size || c.queries.size).sort((a, b) => a.first - b.first)
-    .map((c) => ({ ...c, tools: [...c.tools], queries: [...c.queries] }));
-  const probes = [...callers.values()].filter((c) => !c.tools.size && !c.queries.size);
 
-  // searches that find nothing: every distinct query of the week asked again of the live search
-  const asked = new Map();
-  const add = (q) => { q = String(q || '').trim().toLowerCase(); if (q.length > 1) asked.set(q, (asked.get(q) || 0) + 1); };
-  for (const e of all.filter((x) => x.t >= since)) {
-    if ((e.event === 'api_search' || e.event === 'mcp_call') && e.query) add(e.query);
-    if (e.event === 'page_visit' && e.events && netOf(e).kind !== 'own') for (const m of e.events.matchAll(/search:([^;=]+)=\d+/g)) add(m[1]);
+  // downloads that are not people's: a caller's when it has the same visitor id, or the same network from 15 minutes
+  // before its first call to 3 hours after its last (an agent often fetches the files with another program)
+  const callerList = [...callers.values()];
+  const scripts = new Map();
+  let crawlerDownloads = 0;
+  for (const d of all.filter((e) => e.event === 'download' && e.t >= since && !week.people.has(e.vid) && netOf(e).kind !== 'own')) {
+    const c = callerList.find((k) => k.vid && k.vid === d.vid)
+      || callerList.filter((k) => k.netPart === d.net && d.t >= k.first - 15 * 60e3 && d.t <= k.last + 3 * 3600e3).sort((a, b) => Math.abs(a.last - d.t) - Math.abs(b.last - d.t))[0];
+    if (c) { c.downloads.push(d); continue; }
+    if (d.traffic === 'human') { crawlerDownloads++; continue; }
+    const key = `${d.agent}|${d.net}`;
+    if (!scripts.has(key)) scripts.set(key, { client: d.agent, net: netOf(d), first: d.t, downloads: [] });
+    scripts.get(key).downloads.push(d);
   }
-  const emptySearches = [];
-  await Promise.all([...asked].map(async ([q, n]) => {
-    try {
-      const r = await (await fetch(`${SITE}/api/v1/search?q=${encodeURIComponent(q)}&limit=1`, { headers: { 'user-agent': UA } })).json();
-      if (!r.count) emptySearches.push({ q, n });
-    } catch { /* the search is down: skip */ }
-  }));
-  emptySearches.sort((a, b) => b.n - a.n || a.q.localeCompare(b.q));
+  // what a caller or script took: each asset with its files
+  const took = (ds) => {
+    const m = new Map();
+    for (const d of ds) { if (!m.has(d.asset)) m.set(d.asset, new Set()); m.get(d.asset).add(d.file); }
+    return [...m].map(([asset, files]) => ({ asset, files: [...files], models: [...files].filter((f) => MODEL_FILE.test(f)).length }));
+  };
+  const used = (c) => c.tools.size || c.queries.size || c.lookups.size || c.downloads.length;
+  const agents = callerList.filter(used).sort((a, b) => a.first - b.first)
+    .map((c) => ({ ...c, tools: [...c.tools], queries: [...c.queries], lookups: [...c.lookups], took: took(c.downloads), downloads: c.downloads.length }));
+  const probes = callerList.filter((c) => !used(c));
+  const otherScripts = [...scripts.values()].sort((a, b) => b.downloads.length - a.downloads.length)
+    .map((s) => ({ client: s.client, net: s.net, first: s.first, downloads: s.downloads.length, took: took(s.downloads) }));
+
+  // searches: every one ever asked on the site, the API or the MCP server (not by bots or the operator), asked again
+  // of the live search. Still empty: the build list. Found now, and only by assets published since it was first asked:
+  // a new asset answered it. A search that finds nothing is retried word by word, to tell "we have nothing like it"
+  // from "the words did not match".
+  const catalog = await catalogP;
+  const byId = new Map(catalog.map((a) => [a.id, a]));
+  const norm = (q) => String(q || '').trim().toLowerCase().replace(/\s+/g, ' ');
+  const byQ = new Map();
+  const ask = (t, q, who, via) => {
+    q = norm(q);
+    if (q.length < 2) return;
+    if (!byQ.has(q)) byQ.set(q, { q, n: 0, week: 0, who: new Set(), via: new Set(), first: t, last: t });
+    const s = byQ.get(q);
+    s.n++; s.who.add(who); s.via.add(via);
+    s.first = Math.min(s.first, t); s.last = Math.max(s.last, t);
+    if (t >= since) s.week++;
+  };
+  for (const e of askEvents) {
+    if (netOf(e).kind === 'own') continue;
+    if (e.event === 'page_visit') for (const m of (e.events || '').matchAll(/search:([^;=]+)=\d+/g)) ask(e.t, m[1], e.vid, 'site');
+    else if (e.tool !== 'get_asset') ask(e.t, e.query, e.vid || e.agent, e.event === 'mcp_call' ? 'MCP' : 'API');
+  }
+  const searched = (await pool([...byQ.values()], 8, async (s) => ({ ...s, who: s.who.size, via: [...s.via], live: await liveSearch(s.q) }))).filter((s) => s.live);
+  const emptySearches = searched.filter((s) => s.week && !s.live.count).map((s) => ({ q: s.q, n: s.week })).sort((a, b) => b.n - a.n || a.q.localeCompare(b.q));
+  const unmet = searched.filter((s) => !s.live.count).sort((a, b) => b.who - a.who || b.n - a.n || b.last - a.last);
+  await pool(unmet.slice(0, 40), 6, async (s) => {
+    s.near = [];
+    for (const w of [...new Set(s.q.split(/[^a-z0-9]+/))].filter((x) => x.length >= 3 && !STOP.has(x))) {
+      const r = await liveSearch(w, 1);
+      if (r?.count) s.near.push({ word: w, count: r.count, title: byId.get(r.ids[0])?.title || r.ids[0] });
+    }
+  });
+  const answered = searched.filter((s) => s.live.count && s.live.ids.every((id) => byId.get(id)?.published > dayKey(s.first)))
+    .map((s) => ({ q: s.q, n: s.n, who: s.who, first: s.first, by: s.live.ids.map((id) => byId.get(id).title) })).sort((a, b) => b.who - a.who || b.n - a.n);
+
+  const google = await googleP, index = await indexP;
+
+  // each asset's week: page views and downloads by people, agents that looked it up or took its files, and Google
+  const day0 = dayKey(since), day1 = dayKey(until - 1);
+  const per = new Map(catalog.map((a) => [a.id, { id: a.id, title: a.title, isNew: a.published >= day0 && a.published <= day1, views: 0, peopleDownloads: 0, agents: new Set(), agentDownloads: 0, shown: 0, index: null }]));
+  const at = (slug) => per.get(slug);
+  for (const p of people) for (const v of p.views) { const m = (v.path || '').match(/^\/assets\/([^/?#]+)/); if (m && at(m[1])) at(m[1]).views++; }
+  for (const d of week.downloads) if (at(d.asset) && MODEL_FILE.test(d.file || '')) at(d.asset).peopleDownloads++;
+  agents.forEach((a, k) => {
+    for (const s of a.lookups) at(s)?.agents.add(k);
+    for (const t of a.took) if (at(t.asset)) { at(t.asset).agents.add(k); at(t.asset).agentDownloads += t.models; }
+  });
+  for (const s of otherScripts) for (const t of s.took) if (at(t.asset)) at(t.asset).agentDownloads += t.models;
+  if (!google.error) for (const p of google.pages) { const m = p.page.match(/^\/assets\/([^/?#]+)/); if (m && at(m[1])) at(m[1]).shown += p.impressions; }
+  if (index && !index.error) for (const p of index.pages) { const m = p.page.match(/^\/assets\/([^/?#]+)$/); if (m && at(m[1])) at(m[1]).index = p; }
+  const assets = [...per.values()].map((a) => ({ ...a, agents: a.agents.size }))
+    .filter((a) => a.isNew || a.views || a.peopleDownloads || a.agents || a.agentDownloads || a.shown)
+    .sort((a, b) => (b.peopleDownloads + b.agentDownloads) - (a.peopleDownloads + a.agentDownloads) || b.views - a.views || b.agents - a.agents || b.shown - a.shown || b.isNew - a.isNew);
 
   const dl = Object.fromEntries(dlByTraffic.map((r) => [r.traffic, Number(r.n)]));
-  const untouched = all.filter((e) => e.event === 'download' && e.t >= since && e.traffic === 'human' && !week.people.has(e.vid) && !week.own.has(e.vid)).length;
   return {
     since, until, days,
     firstNote: all.find((e) => e.event === 'page_visit')?.t || null,
     counts: {
       people: people.length, prevPeople: prev.people.size, pageViews: people.reduce((n, p) => n + p.views.length, 0),
-      humanDownloads: week.downloads.length, prevHumanDownloads: prev.downloads.length, crawlerDownloads: untouched,
+      humanDownloads: week.downloads.length, prevHumanDownloads: prev.downloads.length, crawlerDownloads,
       agentDownloads: dl.agent || 0, botDownloads: dl.bot || 0, own: week.own.size, hosting: week.hosting.size,
       toolCalls: all.filter((e) => e.event === 'mcp_call' && e.t >= since && e.tool && !e.tool.startsWith('__')).length,
+      agentsThatTook: agents.filter((a) => a.took.length).length,
     },
     sources: Object.entries(people.reduce((m, p) => ({ ...m, [p.from]: (m[p.from] || 0) + 1 }), {})).sort((a, b) => b[1] - a[1]),
-    people, daily, weekly, agents, probes: { count: probes.length, names: [...new Set(probes.map((c) => c.client))] },
-    emptySearches, bots: bots.map((b) => ({ agent: b.agent, n: Number(b.n) })),
-    google: gscToken ? await searchConsole(gscToken, since, until).catch((e) => ({ error: e.message })) : { error: 'no Search Console login' },
+    people, daily, weekly, agents, otherScripts, probes: { count: probes.length, names: [...new Set(probes.map((c) => c.client))] },
+    assets, catalogSize: catalog.length, emptySearches, unmet, answered, bots: bots.map((b) => ({ agent: b.agent, n: Number(b.n) })),
+    google, index,
+  };
+}
+
+/**
+ * Which of the sitemap's pages Google has indexed, from Search Console's URL Inspection (one call per page, about
+ * 6 seconds each; the quota is 2,000 a day and 600 a minute), and when Google last read the sitemap. Indexed: the
+ * page can show in Google's results.
+ */
+async function indexCoverage(token) {
+  const locs = async (u) => [...(await (await fetch(u, { headers: { 'user-agent': UA } })).text()).matchAll(/<loc>\s*([^<\s]+)\s*<\/loc>/g)].map((m) => m[1]);
+  const urls = [...new Set((await pool(await locs(`${SITE}/sitemap-index.xml`), 4, locs)).flat())];
+  if (!urls.length) throw new Error('the sitemap lists no pages');
+  const auth = { authorization: `Bearer ${token}`, 'x-goog-user-project': PROJECT };
+  const maps = await fetch('https://www.googleapis.com/webmasters/v3/sites/sc-domain%3Acozu.xyz/sitemaps', { headers: auth }).then((r) => r.json()).catch(() => ({}));
+  let failed = null;
+  const pages = await pool(urls, 10, async (url) => {
+    if (failed) return null;
+    const r = await fetch('https://searchconsole.googleapis.com/v1/urlInspection/index:inspect', {
+      method: 'POST', headers: { ...auth, 'content-type': 'application/json' },
+      body: JSON.stringify({ inspectionUrl: url, siteUrl: 'sc-domain:cozu.xyz', languageCode: 'en-GB' }),
+    });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) { failed = `URL Inspection: ${j.error?.message || r.status}`; return null; }
+    const s = j.inspectionResult?.indexStatusResult || {};
+    return { page: pagePath(url), indexed: s.verdict === 'PASS', state: (s.coverageState || s.verdict || 'unknown').replace(/\s*[\u2013\u2014]\s*/g, ': '), lastCrawl: s.lastCrawlTime ? Date.parse(s.lastCrawlTime) : null };
+  });
+  if (failed) throw new Error(failed);
+  const byState = new Map();
+  for (const p of pages) byState.set(p.state, [...(byState.get(p.state) || []), p.page]);
+  return {
+    total: pages.length, indexed: pages.filter((p) => p.indexed).length, pages,
+    sitemaps: (maps.sitemap || []).map((m) => ({ path: pagePath(m.path), read: m.lastDownloaded ? Date.parse(m.lastDownloaded) : null, listed: Number(m.contents?.[0]?.submitted || 0), errors: Number(m.errors || 0), warnings: Number(m.warnings || 0) })),
+    byState: [...byState].map(([state, list]) => ({ state, indexed: pages.find((p) => p.state === state).indexed, pages: list.sort() })).sort((a, b) => b.pages.length - a.pages.length),
   };
 }
 
@@ -232,7 +373,7 @@ async function searchConsole(token, since, until) {
     return j.rows || [];
   };
   const [[tot], queries, pages] = await Promise.all([q([], 1), q(['query', 'page'], 200), q(['page'], 200)]);
-  const clean = (u) => u.replace(SITE, '') || '/';
+  const clean = pagePath;
   return {
     clicks: tot?.clicks || 0, impressions: tot?.impressions || 0,
     queries: queries.map((r) => ({ q: r.keys[0], page: clean(r.keys[1]), clicks: r.clicks, impressions: r.impressions, position: r.position }))
@@ -262,11 +403,16 @@ export function summary(r) {
     `Cozu visitors, ${span(r)}`,
     `People: ${c.people}${delta(c.people, c.prevPeople)}`,
     `Downloads by people: ${c.humanDownloads}`,
-    `AI assistants and agents: ${r.agents.length} used the tools (${c.toolCalls} calls)`,
+    `AI assistants and agents: ${r.agents.length} used the tools (${c.toolCalls} calls); ${c.agentsThatTook} took files`,
   ];
   const q = [...new Set(r.agents.flatMap((a) => a.queries))].slice(0, 8);
   if (q.length) lines.push(`They asked for: ${q.join(', ')}`);
+  const taken = [...new Set([...r.agents, ...r.otherScripts].flatMap((a) => a.took.filter((t) => t.models).map((t) => t.asset)))];
+  if (taken.length) lines.push(`Models agents and scripts took: ${taken.slice(0, 8).join(', ')}${taken.length > 8 ? ` and ${taken.length - 8} more` : ''}`);
   if (!g.error) lines.push(`Google: ${g.clicks} clicks from ${g.impressions} appearances`);
+  if (r.index && !r.index.error) lines.push(`Google has indexed ${r.index.indexed} of ${r.index.total} pages`);
   if (r.emptySearches.length) lines.push(`Searches that found nothing: ${r.emptySearches.slice(0, 8).map((s) => s.q).join(', ')}`);
+  const newly = r.answered.filter((a) => a.by.some((t) => r.assets.some((x) => x.isNew && x.title === t)));
+  if (newly.length) lines.push(`Now answered by new assets: ${newly.slice(0, 6).map((a) => a.q).join(', ')}`);
   return lines.join('\n').slice(0, 1000);
 }

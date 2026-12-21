@@ -125,16 +125,21 @@ Links Cozu places elsewhere carry a `?ref=` tag naming the place (`github-readme
 `awesome-mcp`, `mcp-so`), so a visit from a page that hides its address (GitHub sends only `github.com`)
 still says where it came from.
 
-`node scripts/visitors.mjs [days] [--week] [--pdf file] [--telegram]` reports who used the site from these counts
+`node scripts/visitors.mjs [days] [--week] [--pdf file] [--telegram] [--no-index]` reports who used the site from these counts
 (`scripts/report/report.js` collects it through the BigQuery dataset, `scripts/report/report-pdf.js` lays it out as
 a PDF; `npm ci` in `scripts/report` once). Every Monday at 08:00 the build server runs it from cron with `--week
 --telegram`, which sends the last full week to Telegram as a PDF. It covers: people (browsers on home or
 mobile networks that clicked or typed), with how they arrived, the pages they read and what they downloaded;
-the AI assistants and agents that searched through the MCP server or the API, and what they asked for; the
-searches that still find nothing, asked again of the live search; and a tally of the bots. Networks are looked
+the AI assistants and agents that searched or looked assets up through the MCP server or the API, what they asked
+for and which files they then took (a download is an agent's when it comes from the same network within three
+hours), and the scripts that took files without asking first; each asset's week (views and downloads by people,
+agents, models taken, Google appearances and index state); every search since the counts began that still finds
+nothing, asked again of the live search and word by word, and the searches that assets published since have
+answered; and a tally of the bots. Networks are looked
 up in the free iptoasn.com database. `COZU_OWN_ASNS` (comma-separated AS numbers) counts the operator's own
 networks apart. With a Search Console login (the command is at the top of the script), it adds the Google searches the
-site appeared in, with clicks, appearances and positions.
+site appeared in, with clicks, appearances and positions, and asks Google which of the sitemap's pages it has
+indexed (one URL Inspection call per page, about two minutes in all; `--no-index` skips it).
 
 ## Develop
 

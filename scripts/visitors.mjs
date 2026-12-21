@@ -1,7 +1,7 @@
 // Who used cozu.xyz: the visitors report (scripts/report/report.js) for the last days, printed as text, written as
 // a PDF (scripts/report/report-pdf.js), or sent to Telegram as that PDF with a few lines of summary.
 //
-//   node scripts/visitors.mjs [days=7] [--week] [--pdf report.pdf] [--telegram]
+//   node scripts/visitors.mjs [days=7] [--week] [--pdf report.pdf] [--telegram] [--no-index]
 //
 // --week reports the last full week, Monday to Sunday in Israel time. --telegram sends the PDF to the chat in
 // COZU_TELEGRAM_CHAT with the bot whose TELEGRAM_BOT_TOKEN is in the environment or in the env file named by
@@ -12,7 +12,8 @@
 // signed in with read access to the project. Networks come from iptoasn.com's free database (cached for a week in
 // ~/.cache/cozu). COZU_OWN_ASNS (AS numbers, comma separated) marks the operator's own networks: their visits are
 // counted apart. Google search terms come from Search Console, which needs its own read-only login, kept in a
-// separate gcloud config folder so the main login is untouched (COZU_GSC_CONFIG overrides the folder):
+// separate gcloud config folder so the main login is untouched (COZU_GSC_CONFIG overrides the folder). The same
+// login asks Google which of the sitemap's pages it has indexed, one URL Inspection call per page; --no-index skips it:
 //   CLOUDSDK_CONFIG=~/.config/gcloud-cozu-gsc gcloud auth application-default login \
 //     --scopes=https://www.googleapis.com/auth/webmasters.readonly,https://www.googleapis.com/auth/cloud-platform
 import { execFileSync } from 'node:child_process';
@@ -39,7 +40,7 @@ if (!existsSync(dbFile) || Date.now() - statSync(dbFile).mtimeMs > 7 * 864e5) {
   mkdirSync(cacheDir, { recursive: true });
   try { writeFileSync(dbFile, await fetchAsnDb()); } catch (e) { if (!existsSync(dbFile)) console.error(`${e.message}: networks unknown`); }
 }
-const r = await collect({ token, gscToken, asnDb: existsSync(dbFile) ? readFileSync(dbFile) : null, days: args.includes('--week') ? 7 : days, until, ownAsns });
+const r = await collect({ token, gscToken, asnDb: existsSync(dbFile) ? readFileSync(dbFile) : null, days: args.includes('--week') ? 7 : days, until, ownAsns, inspect: !args.includes('--no-index') });
 
 if (pdfAt >= 0 || args.includes('--telegram')) {
   const { renderPdf } = await import('./report/report-pdf.js');
@@ -85,12 +86,34 @@ for (const p of r.people) {
 if (!r.people.length) say('(none)');
 say();
 say('## AI assistants and agents');
-for (const a of r.agents) say(`- ${when(a.first)} ${a.client}, ${where(a.net)}: ${a.calls} ${a.kind} calls${a.tools.length ? `, tools ${a.tools.join(', ')}` : ''}${a.queries.length ? `; asked for: ${a.queries.slice(0, 15).join(', ')}` : ''}`);
+const tookText = (took) => took.map((t) => `${t.asset} (${t.files.slice(0, 4).join(', ')}${t.files.length > 4 ? ', ...' : ''})`).join('; ');
+for (const a of r.agents) {
+  say(`- ${when(a.first)} ${a.client}, ${where(a.net)}: ${a.calls} ${a.kind} calls${a.tools.length ? `, tools ${a.tools.join(', ')}` : ''}${a.queries.length ? `; asked for: ${a.queries.slice(0, 15).join(', ')}` : ''}${a.lookups.length ? `; looked up: ${a.lookups.slice(0, 10).join(', ')}` : ''}`);
+  say(`  - ${a.took.length ? `took ${tookText(a.took)}` : 'took no files'}`);
+}
 if (!r.agents.length) say('(none)');
 if (r.probes.count) say(`- and ${r.probes.count} probes that only connected or listed the tools: ${r.probes.names.slice(0, 20).join(', ')}`);
+if (r.otherScripts.length) {
+  say('- scripts that took files without searching or looking up first:');
+  for (const s of r.otherScripts) say(`  - ${when(s.first)} ${s.client}, ${where(s.net)}: ${s.downloads} files: ${tookText(s.took)}`);
+}
+say();
+say('## Assets this week');
+say(`(people's page views and model downloads, agents that looked an asset up or took its files, models agents and scripts took, Google appearances and index state; ${r.catalogSize - r.assets.length} other assets had none of these)`);
+for (const a of r.assets) say(`- ${a.id}${a.isNew ? ' (new)' : ''}: ${a.views} views, ${a.peopleDownloads} downloads by people, ${a.agents} agents, ${a.agentDownloads} models to agents and scripts, ${a.shown} Google appearances${a.index ? `, ${a.index.indexed ? 'indexed' : a.index.state}` : ''}`);
+if (!r.assets.length) say('(none)');
 say();
 say('## Searches that still find nothing');
-say(r.emptySearches.map((s) => `- ${s.q} (${s.n}x)`).join('\n') || '(none)');
+say(r.emptySearches.map((s) => `- ${s.q} (${s.n}x)`).join('\n') || '(none this week)');
+say();
+say('## All searches that still find nothing, since the counts began');
+for (const s of r.unmet.slice(0, 30)) say(`- ${s.q}: ${s.n}x by ${s.who} ${s.who === 1 ? 'caller' : 'callers'} (${s.via.join(', ')}), first ${when(s.first)}${s.near?.length ? `; the words alone find: ${s.near.map((n) => `${n.word} -> ${n.title}${n.count > 1 ? ` and ${n.count - 1} more` : ''}`).join('; ')}` : '; nothing like it'}`);
+if (!r.unmet.length) say('(none)');
+if (r.answered.length) {
+  say();
+  say('## Searches answered by assets published since they were asked');
+  for (const a of r.answered) say(`- ${a.q} (${a.n}x, first ${when(a.first)}): ${a.by.join(', ')}`);
+}
 say();
 say('## Google search');
 const g = r.google;
@@ -99,6 +122,16 @@ else {
   say(`- ${g.clicks} clicks from ${g.impressions} appearances (rare searches are hidden by Google; numbers lag two or three days)`);
   for (const q of g.queries.slice(0, 20)) say(`  - "${q.q}" -> ${q.page}: ${q.clicks} clicks, ${q.impressions} shown, position ${q.position.toFixed(0)}`);
   say(`- pages shown most: ${g.pages.slice(0, 10).map((p) => `${p.page} (${p.impressions}, position ${p.position.toFixed(0)}${p.clicks ? `, ${p.clicks} clicks` : ''})`).join(', ') || '(none)'}`);
+}
+say();
+say('## Google index');
+const ix = r.index;
+if (!ix) say('(not checked: --no-index)');
+else if (ix.error) say(`(no data: ${ix.error})`);
+else {
+  say(`- Google has indexed ${ix.indexed} of the sitemap's ${ix.total} pages`);
+  for (const m of ix.sitemaps) say(`- Google last read ${m.path} ${m.read ? when(m.read) : 'never'} (${m.listed} pages listed${m.errors || m.warnings ? `, ${m.errors} errors, ${m.warnings} warnings` : ''})`);
+  for (const s of ix.byState) say(`- ${s.state}: ${s.pages.length}${s.indexed ? '' : `: ${s.pages.slice(0, 40).join(', ')}${s.pages.length > 40 ? ', ...' : ''}`}`);
 }
 say();
 say('## Bots');

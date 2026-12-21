@@ -8,6 +8,7 @@ const S = (s) => String(s ?? '').replace(/[^\n\x20-\x7e\xa0-\xff]+/g, '?');
 const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 export function renderPdf(r) {
+  const tookText = (took) => took.map((t) => `${t.asset} (${t.files.slice(0, 3).join(', ')}${t.files.length > 3 ? ', ...' : ''})`).join('; ');
   const doc = new PDFDocument({ size: 'A4', margins: { top: 46, bottom: 56, left: 46, right: 46 }, bufferPages: true, info: { Title: `Cozu visitors, ${span(r)}`, Author: 'Cozu' } });
   const chunks = [];
   doc.on('data', (c) => chunks.push(c));
@@ -26,7 +27,7 @@ export function renderPdf(r) {
   };
 
   // ---- page 1: the week at a glance
-  const c = r.counts, g = r.google;
+  const c = r.counts, g = r.google, ix = r.index;
   text('COZU  |  WEEKLY VISITORS', L, 46, { size: 8.5, color: MUTED, bold: true, spacing: 1.2 });
   text(span(r), L, 62, { size: 24, bold: true });
   text("From Cozu's own counts and Google Search Console. A person is a browser on a home or mobile network that clicked, typed or tapped.", L, 94, { size: 8.5, color: MUTED, width: W });
@@ -35,8 +36,9 @@ export function renderPdf(r) {
   const tiles = [
     { n: c.people, label: 'people', sub: delta(c.people, c.prevPeople) },
     { n: c.humanDownloads, label: 'downloads by people', sub: delta(c.humanDownloads, c.prevHumanDownloads) },
-    { n: r.agents.length, label: 'AI assistants', sub: `and agents; ${plural(c.toolCalls, 'tool call')}` },
-    g.error ? { n: '-', label: 'Google clicks', sub: 'no Search Console data' } : { n: g.clicks, label: 'Google clicks', sub: `from ${plural(g.impressions, 'appearance')}` },
+    { n: r.agents.length, label: 'AI assistants', sub: `and agents; ${c.agentsThatTook} took files` },
+    g.error ? { n: '-', label: 'Google clicks', sub: 'no Search Console data' }
+      : { n: g.clicks, label: 'Google clicks', sub: `${g.impressions} shown${ix && !ix.error ? `; ${ix.indexed} of ${ix.total} pages indexed` : ''}` },
   ];
   const tw = (W - 3 * 10) / 4, ty = 122;
   tiles.forEach((t, i) => {
@@ -120,6 +122,11 @@ export function renderPdf(r) {
       doc.y = hy + 12;
       doc.moveTo(L, doc.y).lineTo(L + W, doc.y).lineWidth(0.8).strokeColor(FAINT).stroke();
     };
+    // keep the header with the first row
+    if (rows.length) {
+      doc.font('Helvetica').fontSize(8.5);
+      need(Math.min(300, Math.max(...cols.map((col) => doc.heightOfString(S(rows[0][col.key]), { width: col.w - 6 })))) + pad * 2 + 30);
+    }
     head();
     for (const row of rows) {
       doc.font('Helvetica').fontSize(8.5);
@@ -155,8 +162,45 @@ export function renderPdf(r) {
     { key: 'what', label: 'Calls and what it asked for', w: W - 272 },
   ], r.agents.map((a) => ({
     when: when(a.first), client: a.client, who: where(a.net),
-    what: `${a.calls} ${a.kind} calls${a.tools.length ? ` (${a.tools.join(', ')})` : ''}${a.queries.length ? `: ${a.queries.slice(0, 12).join(', ')}` : ''}`,
+    what: `${a.calls} ${a.kind} calls${a.tools.length ? ` (${a.tools.join(', ')})` : ''}${a.queries.length ? `: ${a.queries.slice(0, 12).join(', ')}` : ''}`
+      + `${a.lookups.length ? `\nlooked up ${a.lookups.slice(0, 10).join(', ')}` : ''}\n${a.took.length ? `took ${tookText(a.took)}` : 'took no files'}`,
   })));
+
+  if (r.otherScripts.length) {
+    heading('Scripts that took files', 'Downloads by programs that did not search or look anything up first: crawlers, pipelines and agents using links they already had.');
+    table([
+      { key: 'when', label: 'First file', w: 62, muted: true },
+      { key: 'client', label: 'Program', w: 80 },
+      { key: 'who', label: 'Network', w: 130 },
+      { key: 'what', label: 'Files', w: W - 272 },
+    ], r.otherScripts.map((x) => ({ when: when(x.first), client: x.client, who: where(x.net), what: `${x.downloads}: ${tookText(x.took)}` })));
+  }
+
+  heading('Assets this week', `Page views and model downloads by people; agents that looked an asset up or took its files, and the models agents and scripts took; Google appearances and index state. ${plural(r.catalogSize - r.assets.length, 'other asset')} had none of these.`);
+  table([
+    { key: 'asset', label: 'Asset', w: 150 },
+    { key: 'people', label: 'Views, downloads', w: 100 },
+    { key: 'agents', label: 'Agents, models', w: 95 },
+    { key: 'google', label: 'Google: shown, index', w: W - 345 },
+  ], r.assets.map((a) => ({
+    asset: `${a.title}${a.isNew ? '  (new)' : ''}`, people: `${a.views}, ${a.peopleDownloads}`, agents: `${a.agents}, ${a.agentDownloads}`,
+    google: `${a.shown}, ${a.index ? (a.index.indexed ? 'indexed' : a.index.state) : '-'}`,
+  })));
+
+  heading('Searches that still find nothing', `Every search since the counts began on 15 Dec 2026, asked again of the live search today. Where the words alone find something, the search missed what we have; where they find nothing, we have nothing like it.`);
+  table([
+    { key: 'q', label: 'Search', w: 150 },
+    { key: 'asked', label: 'Asked', w: 110, muted: true },
+    { key: 'near', label: 'The words alone find', w: W - 260 },
+  ], r.unmet.slice(0, 30).map((x) => ({
+    q: x.q, asked: `${x.n}x by ${plural(x.who, 'caller')} (${x.via.join(', ')}), first ${when(x.first)}`,
+    near: x.near?.length ? x.near.map((n) => `${n.word}: ${n.title}${n.count > 1 ? ` and ${n.count - 1} more` : ''}`).join('\n') : 'nothing like it',
+  })));
+  if (r.answered.length) {
+    need(40);
+    doc.y += 8;
+    text(`Answered by assets published since they were asked: ${r.answered.map((a) => `${a.q} (${a.by.join(', ')})`).join('; ')}.`, L, doc.y, { size: 8.5, color: MUTED, width: W });
+  }
 
   heading('Google search', g.error ? `No data: ${g.error}` : `${plural(g.clicks, 'click')} from ${plural(g.impressions, 'appearance')}. Google hides rare searches, and its numbers lag two or three days.`);
   if (!g.error) {
@@ -170,6 +214,16 @@ export function renderPdf(r) {
     need(40);
     doc.y += 8;
     text(`Pages shown most: ${g.pages.slice(0, 12).map((p) => `${p.page} (${p.impressions}, position ${p.position.toFixed(0)})`).join(', ') || 'none'}.`, L, doc.y, { size: 8.5, color: MUTED, width: W });
+  }
+
+  if (ix) {
+    heading('Google index', ix.error ? `No data: ${ix.error}` : `Google has indexed ${ix.indexed} of the sitemap's ${ix.total} pages. `
+      + ix.sitemaps.map((m) => `It last read ${m.path} on ${m.read ? when(m.read) : 'never'} (${plural(m.listed, 'page')} listed${m.errors ? `, ${plural(m.errors, 'error')}` : ''}).`).join(' '));
+    if (!ix.error) table([
+      { key: 'state', label: 'State', w: 150 },
+      { key: 'n', label: 'Pages', w: 40 },
+      { key: 'pages', label: 'Which', w: W - 190, muted: true },
+    ], ix.byState.map((x) => ({ state: x.state, n: x.pages.length, pages: x.indexed ? '' : x.pages.map((p) => p.replace(/^\/assets\//, '')).join(', ') })));
   }
 
   heading('Downloads and bots');
