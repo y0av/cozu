@@ -4,6 +4,8 @@ export const SITE = 'https://cozu.xyz';
 export const NAME = 'Cozu';
 export const BUCKET = 'cozu-a.firebasestorage.app';
 export const REPO = 'https://github.com/y0av/cozu';
+/** The public form where people show what they made (.github/ISSUE_TEMPLATE/made-with-cozu.yml), with the model filled in. */
+export const showUsUrl = (title) => `${REPO}/issues/new?template=made-with-cozu.yml${title ? `&models=${encodeURIComponent(title)}` : ''}`;
 export const MCP_URL = `${SITE}/mcp`;
 /** Google Analytics (GA4) web stream of the site; the Cloud Function reports to it as well (functions/track.js). */
 export const GA_ID = 'G-XHC8V9PXXD';

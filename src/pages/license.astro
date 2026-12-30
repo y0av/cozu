@@ -1,6 +1,6 @@
 ---
 import Base from '../layouts/Base.astro';
-import { SITE, NAME, REPO } from '../lib/site.mjs';
+import { SITE, NAME, REPO, showUsUrl } from '../lib/site.mjs';
 import { assets } from '../lib/assets.mjs';
 import { attribution } from '../lib/site.mjs';
 const ex = attribution(assets[0]);
@@ -30,6 +30,8 @@ const jsonld = [{ '@context': 'https://schema.org', '@type': 'WebPage', name: 'H
         <p>Wherever your project lists its credits: a game's credits screen, an app's about or licences page, a store page, a website footer, a README, or a video's description. One line per model.</p>
         <h2>If you changed the model</h2>
         <p>Say so: add "modified" to the line, for example "Ravenhall Tractor (modified) by Cozu".</p>
+        <h2>Show us what you made</h2>
+        <p>We would like to see it: <a href={showUsUrl()}>tell us on GitHub</a>, in a short public form. This is optional and not part of the licence.</p>
         <h2 id="terms">The terms</h2>
         <p>The full licence is <a href="https://creativecommons.org/licenses/by/4.0/legalcode">CC BY 4.0's legal code</a>, with a <a href="https://creativecommons.org/licenses/by/4.0/">plain summary</a>. Two of its conditions matter most in practice: do not suggest that Cozu endorses you or your project, and do not add terms or DRM that stop others from using the model under the same licence. Every package also ships a LICENSE.txt with its own credit line.</p>
         <p>Names and logos on the models, like "Ravenhall", are fictional and belong to no real company.</p>

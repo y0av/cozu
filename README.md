@@ -125,7 +125,7 @@ Links Cozu places elsewhere carry a `?ref=` tag naming the place (`github-readme
 `awesome-mcp`, `mcp-so`), so a visit from a page that hides its address (GitHub sends only `github.com`)
 still says where it came from.
 
-`node scripts/visitors.mjs [days] [--week] [--pdf file] [--telegram] [--no-index]` reports who used the site from these counts
+`node scripts/visitors.mjs [days] [--week] [--pdf file] [--telegram] [--no-index] [--no-uses]` reports who used the site from these counts
 (`scripts/report/report.js` collects it through the BigQuery dataset, `scripts/report/report-pdf.js` lays it out as
 a PDF; `npm ci` in `scripts/report` once). Every Monday at 08:00 the build server runs it from cron with `--week
 --telegram`, which sends the last full week to Telegram as a PDF. It covers: people (browsers on home or
@@ -140,6 +140,11 @@ up in the free iptoasn.com database. `COZU_OWN_ASNS` (comma-separated AS numbers
 networks apart. With a Search Console login (the command is at the top of the script), it adds the Google searches the
 site appeared in, with clicks, appearances and positions, and asks Google which of the sitemap's pages it has
 indexed (one URL Inspection call per page, about two minutes in all; `--no-index` skips it).
+
+It also looks for public projects that use the models (`scripts/report/uses.js`): GitHub files that carry the credit
+line or a model's address, repositories that hold one of our files (found by file name, proved by size and SHA-256),
+and what people showed us through the "Made with Cozu" issue form, which the asset pages, the licence page and the
+agents' text link to. It needs a signed-in `gh` and takes about five minutes; `--no-uses` skips it.
 
 ## Develop
 

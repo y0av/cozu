@@ -3,7 +3,7 @@ import { Image, Picture, getImage } from 'astro:assets';
 import { marked } from 'marked';
 import Base from '../../layouts/Base.astro';
 import Credit from '../../components/Credit.astro';
-import { SITE, NAME, LICENSES, fileUrl, dlUrl, fileOf, formatBytes, assetPath, attribution } from '../../lib/site.mjs';
+import { SITE, NAME, LICENSES, fileUrl, dlUrl, fileOf, formatBytes, assetPath, attribution, showUsUrl } from '../../lib/site.mjs';
 import { assets, categoryName } from '../../lib/assets.mjs';
 
 export function getStaticPaths() {
@@ -169,6 +169,7 @@ const title = `${asset.title}: free ${asset.formats.join(' and ')} ${asset.type 
       <div class="span-5 stack-4">
         <h2 id="credit-h">Credit this asset</h2>
         <p class="muted">Required by <a class="link" href={lic.url}>{lic.short}</a>. Keep the link. <a class="link" href="/license">How to credit</a></p>
+        <p class="muted">Made something with it? <a class="link" href={showUsUrl(asset.title)} data-show-us data-asset={asset.slug}>Show us</a> (a public form on GitHub).</p>
       </div>
       <div class="span-7"><Credit asset={asset} /></div>
     </div>

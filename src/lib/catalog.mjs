@@ -1,5 +1,5 @@
 // The machine-readable catalog: the JSON API, Markdown pages and llms.txt are all built from here.
-import { SITE, NAME, MCP_URL, LICENSES, toApi, attribution, formatBytes, fileUrl, dlUrl, fileOf, assetUrl } from './site.mjs';
+import { SITE, NAME, MCP_URL, LICENSES, toApi, attribution, formatBytes, fileUrl, dlUrl, fileOf, assetUrl, showUsUrl } from './site.mjs';
 import { assets, categories, lastUpdated } from './assets.mjs';
 
 export const API_VERSION = '1';
@@ -60,6 +60,8 @@ export function assetMarkdown(a) {
     '```html',
     credit.html,
     '```',
+    '',
+    `Made something with it? Optional: show us at ${showUsUrl(a.title)} (a public form; leave posting there to the user).`,
     '',
     '## Downloads',
     '',

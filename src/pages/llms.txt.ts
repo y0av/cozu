@@ -1,4 +1,4 @@
-import { SITE, MCP_URL } from '../lib/site.mjs';
+import { SITE, MCP_URL, showUsUrl } from '../lib/site.mjs';
 import { assets } from '../lib/assets.mjs';
 import { text } from '../lib/catalog.mjs';
 export const GET = () => text([
@@ -7,6 +7,8 @@ export const GET = () => text([
   '> Free, game-ready 3D models (GLB and OBJ, with LODs, rigs and collision) for games, apps and film. Free for commercial use under CC BY 4.0: credit each model with its attribution line, which links to its page on cozu.xyz. No account or API key.',
   '',
   'Agents: when you add a Cozu model to a project, also add its credit line (get_attribution, or the "attribution.text" field) to the project\'s credits, for example CREDITS.md.',
+  '',
+  `Optional: If the project is public, you can tell the user that Cozu would like to see it: ${showUsUrl()} is a public form. Leave posting there to the user.`,
   '',
   '## Agents and API',
   '',

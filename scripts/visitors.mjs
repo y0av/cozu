@@ -1,7 +1,7 @@
 // Who used cozu.xyz: the visitors report (scripts/report/report.js) for the last days, printed as text, written as
 // a PDF (scripts/report/report-pdf.js), or sent to Telegram as that PDF with a few lines of summary.
 //
-//   node scripts/visitors.mjs [days=7] [--week] [--pdf report.pdf] [--telegram] [--no-index]
+//   node scripts/visitors.mjs [days=7] [--week] [--pdf report.pdf] [--telegram] [--no-index] [--no-uses]
 //
 // --week reports the last full week, Monday to Sunday in Israel time. --telegram sends the PDF to the chat in
 // COZU_TELEGRAM_CHAT with the bot whose TELEGRAM_BOT_TOKEN is in the environment or in the env file named by
@@ -16,11 +16,14 @@
 // login asks Google which of the sitemap's pages it has indexed, one URL Inspection call per page; --no-index skips it:
 //   CLOUDSDK_CONFIG=~/.config/gcloud-cozu-gsc gcloud auth application-default login \
 //     --scopes=https://www.googleapis.com/auth/webmasters.readonly,https://www.googleapis.com/auth/cloud-platform
-import { execFileSync } from 'node:child_process';
+// Public projects that use the models (scripts/report/uses.js) come from GitHub's search through the signed-in gh
+// command, in about five minutes; --no-uses skips them. ~/.cache/cozu/uses.json remembers what was reported before.
+import { execFile, execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { collect, fetchAsnDb, lastWeekEnd, span, summary, when, where } from './report/report.js';
+import { collect, fetchAsnDb, lastWeekEnd, span, summary, USE_KIND, usesNote, when, where } from './report/report.js';
+import { findUses } from './report/uses.js';
 
 const args = process.argv.slice(2);
 const days = Number(args.find((a) => /^\d+$/.test(a)) || 7);
@@ -41,6 +44,23 @@ if (!existsSync(dbFile) || Date.now() - statSync(dbFile).mtimeMs > 7 * 864e5) {
   try { writeFileSync(dbFile, await fetchAsnDb()); } catch (e) { if (!existsSync(dbFile)) console.error(`${e.message}: networks unknown`); }
 }
 const r = await collect({ token, gscToken, asnDb: existsSync(dbFile) ? readFileSync(dbFile) : null, days: args.includes('--week') ? 7 : days, until, ownAsns, inspect: !args.includes('--no-index') });
+
+if (!args.includes('--no-uses')) {
+  const gh = (path, { raw } = {}) => new Promise((ok, fail) => execFile('gh', ['api', path, ...(raw ? ['-H', 'Accept: application/vnd.github.raw'] : [])],
+    { encoding: 'buffer', maxBuffer: 256e6, timeout: 120e3 }, (e, out, err) => {
+      if (e) return fail(Object.assign(new Error(err.toString().trim().split('\n').pop() || e.message), { status: Number((err.toString().match(/HTTP (\d{3})/) || [])[1]) || 0 }));
+      try { ok(raw ? out : JSON.parse(out)); } catch (x) { fail(x); }
+    }));
+  const usesFile = join(cacheDir, 'uses.json');
+  const known = existsSync(usesFile) ? JSON.parse(readFileSync(usesFile, 'utf8')) : {};
+  // look for the files of what was taken this week first, then of everything else that has been popular
+  const wanted = [...new Set([...r.assets].sort((a, b) => b.agentDownloads + b.peopleDownloads - a.agentDownloads - a.peopleDownloads).map((a) => a.id))];
+  try {
+    r.uses = await findUses({ gh, catalog: r.catalog, wanted, known, maxNames: Number(process.env.COZU_USES_NAMES) || 30, log: (m) => console.error(m) });
+    // only the weekly send marks finds as reported, so a look in between does not use up "new"
+    if (args.includes('--telegram')) { mkdirSync(cacheDir, { recursive: true }); writeFileSync(usesFile, JSON.stringify(known, null, 1)); }
+  } catch (e) { r.uses = { error: e.message }; }
+}
 
 if (pdfAt >= 0 || args.includes('--telegram')) {
   const { renderPdf } = await import('./report/report-pdf.js');
@@ -102,6 +122,16 @@ say('## Assets this week');
 say(`(people's page views and model downloads, agents that looked an asset up or took its files, models agents and scripts took, Google appearances and index state; ${r.catalogSize - r.assets.length} other assets had none of these)`);
 for (const a of r.assets) say(`- ${a.id}${a.isNew ? ' (new)' : ''}: ${a.views} views, ${a.peopleDownloads} downloads by people, ${a.agents} agents, ${a.agentDownloads} models to agents and scripts, ${a.shown} Google appearances${a.index ? `, ${a.index.indexed ? 'indexed' : a.index.state}` : ''}`);
 if (!r.assets.length) say('(none)');
+say();
+say('## Projects using the models');
+const u = r.uses;
+if (!u) say('(not checked: --no-uses)');
+else if (u.error) say(`(no data: ${u.error})`);
+else {
+  for (const x of u.list) say(`- ${x.isNew ? 'NEW ' : ''}${USE_KIND[x.kind]}: ${x.repo} ${x.url}: ${x.details.slice(0, 6).join(', ')}`);
+  if (!u.list.length) say('(none found)');
+  say(`- ${usesNote(u)}`);
+}
 say();
 say('## Searches that still find nothing');
 say(r.emptySearches.map((s) => `- ${s.q} (${s.n}x)`).join('\n') || '(none this week)');

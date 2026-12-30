@@ -324,7 +324,7 @@ export async function collect({ token, gscToken, asnDb, days = 7, until = Date.n
     sources: Object.entries(people.reduce((m, p) => ({ ...m, [p.from]: (m[p.from] || 0) + 1 }), {})).sort((a, b) => b[1] - a[1]),
     people, daily, weekly, agents, otherScripts, probes: { count: probes.length, names: [...new Set(probes.map((c) => c.client))] },
     assets, catalogSize: catalog.length, emptySearches, unmet, answered, bots: bots.map((b) => ({ agent: b.agent, n: Number(b.n) })),
-    google, index,
+    google, index, catalog,
   };
 }
 
@@ -395,6 +395,11 @@ export const where = (n) => `${n.cc} ${n.name.replace(/\s*-\s*/g, ' ').replace(/
 export const when = (t) => new Date(t).toLocaleString('en-GB', { timeZone: TZ, day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
 export const span = (r) => `${new Date(r.since).toLocaleDateString('en-GB', { timeZone: TZ, day: 'numeric', month: 'short' })} to ${new Date(r.until - 1).toLocaleDateString('en-GB', { timeZone: TZ, day: 'numeric', month: 'short', year: 'numeric' })}`;
 
+/** How a project was found (uses.js), and what the search covered. */
+export const USE_KIND = { credit: 'credits or links to us', copy: 'has our files', shown: 'shown to us' };
+export const usesNote = (u) => `Public GitHub only: ${u.repos}${u.found > u.repos ? ` of ${u.found}` : ''} projects compared with our files, found by the names of ${u.names} models. Private projects, finished games and changed models do not show.`
+  + `${u.listings.length ? ` Lists that name the site: ${u.listings.join(', ')}.` : ''}${u.unread || u.failed ? ` Not read: ${u.unread} projects, ${u.failed} searches.` : ''}`;
+
 /** The few lines that go with the PDF in Telegram. */
 export function summary(r) {
   const c = r.counts, g = r.google;
@@ -409,6 +414,10 @@ export function summary(r) {
   if (q.length) lines.push(`They asked for: ${q.join(', ')}`);
   const taken = [...new Set([...r.agents, ...r.otherScripts].flatMap((a) => a.took.filter((t) => t.models).map((t) => t.asset)))];
   if (taken.length) lines.push(`Models agents and scripts took: ${taken.slice(0, 8).join(', ')}${taken.length > 8 ? ` and ${taken.length - 8} more` : ''}`);
+  if (r.uses && !r.uses.error) {
+    const fresh = r.uses.list.filter((x) => x.isNew);
+    lines.push(fresh.length ? `New projects using our models: ${fresh.slice(0, 4).map((x) => x.repo).join(', ')}${fresh.length > 4 ? ` and ${fresh.length - 4} more` : ''}` : 'New projects using our models: none found');
+  }
   if (!g.error) lines.push(`Google: ${g.clicks} clicks from ${g.impressions} appearances`);
   if (r.index && !r.index.error) lines.push(`Google has indexed ${r.index.indexed} of ${r.index.total} pages`);
   if (r.emptySearches.length) lines.push(`Searches that found nothing: ${r.emptySearches.slice(0, 8).map((s) => s.q).join(', ')}`);

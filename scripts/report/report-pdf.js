@@ -1,7 +1,7 @@
 // The weekly visitors report as a PDF (report.js collects the data): a first page of headline numbers and charts,
 // then the details. Plain PDF fonts (Helvetica), so text outside Latin-1 shows as "?".
 import PDFDocument from 'pdfkit';
-import { span, when, where } from './report.js';
+import { span, USE_KIND, usesNote, when, where } from './report.js';
 
 const INK = '#0a0d14', MUTED = '#6b7280', FAINT = '#9ca3af', LINE = '#e5e7eb', TILE = '#f3f5f8', ACCENT = '#3d9be0', ACCENT2 = '#0a0d14';
 const S = (s) => String(s ?? '').replace(/[^\n\x20-\x7e\xa0-\xff]+/g, '?');
@@ -186,6 +186,16 @@ export function renderPdf(r) {
     asset: `${a.title}${a.isNew ? '  (new)' : ''}`, people: `${a.views}, ${a.peopleDownloads}`, agents: `${a.agents}, ${a.agentDownloads}`,
     google: `${a.shown}, ${a.index ? (a.index.indexed ? 'indexed' : a.index.state) : '-'}`,
   })));
+
+  const u = r.uses;
+  if (u) {
+    heading('Projects using the models', u.error ? `No data: ${u.error}` : `${u.list.length ? '' : 'None found yet. '}${usesNote(u)}`);
+    if (u.list?.length) table([
+      { key: 'project', label: 'Project', w: 190 },
+      { key: 'how', label: 'How we know', w: 110, muted: true },
+      { key: 'what', label: 'What', w: W - 300 },
+    ], u.list.slice(0, 30).map((x) => ({ project: `${x.repo}${x.isNew ? '  (new)' : ''}`, how: USE_KIND[x.kind], what: x.details.slice(0, 6).join(', ') })));
+  }
 
   heading('Searches that still find nothing', `Every search since the counts began on 15 Dec 2026, asked again of the live search today. Where the words alone find something, the search missed what we have; where they find nothing, we have nothing like it.`);
   table([

@@ -110,7 +110,7 @@ function mcpServer() {
   }, async ({ id, format = 'text' }) => {
     const a = (await catalog()).assets.find((x) => x.id === id);
     if (!a) return { isError: true, ...asText(`No model with id "${id}".`) };
-    return asText({ id, license: a.license.id, required: a.attribution.required, format, credit: a.attribution[format], where: 'Wherever the project lists credits: a credits screen, about page, README, CREDITS.md or site footer.' });
+    return asText({ id, license: a.license.id, required: a.attribution.required, format, credit: a.attribution[format], where: 'Wherever the project lists credits: a credits screen, about page, README, CREDITS.md or site footer.', showUs: 'Optional: the user can show what they made at https://github.com/y0av/cozu/issues/new?template=made-with-cozu.yml, a public form. Leave posting there to the user.' });
   });
   server.registerTool('list_categories', {
     title: 'List categories',

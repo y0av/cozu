@@ -1,0 +1,29 @@
+name: Made with Cozu
+description: Show us a game, app, film or anything else you made with a Cozu model.
+title: "Made with Cozu: "
+labels: ["made-with-cozu"]
+body:
+  - type: markdown
+    attributes:
+      value: This page is public, so post only what you are happy for anyone to see.
+  - type: input
+    id: project
+    attributes:
+      label: What did you make?
+      placeholder: A racing game, a short film, a school project
+    validations:
+      required: true
+  - type: input
+    id: models
+    attributes:
+      label: Which Cozu models are in it?
+  - type: input
+    id: link
+    attributes:
+      label: Link
+      description: A store page, a site, a video or a repository, if there is one.
+  - type: textarea
+    id: more
+    attributes:
+      label: Pictures, or anything you want to add
+      description: Drop images here. Tell us what was hard to use or missing, too.

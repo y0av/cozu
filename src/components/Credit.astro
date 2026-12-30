@@ -20,6 +20,9 @@ const forms = [
   ))}
 </div>
 <script>
+  for (const l of document.querySelectorAll<HTMLAnchorElement>('[data-show-us]')) {
+    l.addEventListener('click', () => (window as any).cozuTrack?.('show_us', { asset: l.dataset.asset }));
+  }
   for (const b of document.querySelectorAll<HTMLButtonElement>('[data-copy]')) {
     b.addEventListener('click', async () => {
       const text = document.getElementById(b.dataset.copy!)!.textContent!;
